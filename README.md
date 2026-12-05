@@ -44,6 +44,26 @@ uv run pre-commit run --all-files  # every hook: lint, formatting, types and fil
 CI runs the hooks, builds the wheel and runs the tests on every pull request, across the supported
 Python versions.
 
+## Releasing
+
+1. In a pull request, run `uv version X.Y.Z`, which sets the version in both `pyproject.toml` and
+   `uv.lock`, and give the version a section in `CHANGELOG.md`
+2. Once it's merged, tag main and push the tag:
+
+   ```sh
+   git switch main && git pull
+   git tag vX.Y.Z && git push origin vX.Y.Z
+   ```
+
+The tag starts the release workflow. It runs CI on the tagged commit, and refuses a tag on a commit
+that isn't on main, a tag that doesn't match the version, and a version with no changelog notes.
+Then it builds the package, checks its metadata, publishes it to PyPI through trusted publishing,
+and creates the GitHub release with the changelog section as its notes; a pre-release version gets
+a GitHub pre-release. `docs/decisions/0003-releases.md` says why it works this way.
+
+If a job fails, retry it with "Re-run failed jobs". "Re-run all jobs" uploads to PyPI again, PyPI
+refuses files it already has, and the GitHub release is skipped.
+
 ## License
 
 MIT
