@@ -21,3 +21,6 @@ htmlcov/
 
 # Secrets
 .env
+
+# Eval runs: full articles from third-party data sets
+runs/

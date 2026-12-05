@@ -1,0 +1,74 @@
+# Evals
+
+The evals measure how much editing a voice saves. They live in the repo and aren't part of the
+package: they read data sets from the network and call models. Their own dependencies are in the
+`eval` group, and their code is tested offline with the rest of the suite.
+
+## PRELUDE
+
+PRELUDE (Gao, Taymanov, Salinas, Mineiro and Misra, NeurIPS 2024) is a benchmark for learning a
+user's preferences from their edits. Each article in a task goes to a simulated user with a hidden
+preference tied to the article's source: a summary for young children, an email with no closing,
+etc... The user judges what the agent wrote against its preference and, when it falls short,
+rewrites it to suit. The cost is the edit distance between the agent's text and the user's, in
+tokens. A lower cost means the user had less to change.
+
+There are two agents. `Cold` is the model's answer to PRELUDE's task prompt, the baseline.
+`InVoice` takes a cold answer from the same model and rewrites it in a voice with
+`rewrite_in_place`, the package's own verb, cut pass included, with the model and effort the
+voice's settings name. The two differ only by the rewrite. The learner will plug into each agent's
+`learn`, which the loop calls with the user's edit after every message.
+
+```sh
+uv run --group eval python eval/run_prelude.py --task summarization --count 200 --seed 0 \
+    --out runs/summarization-cold-0.jsonl
+
+uv run --group eval python eval/run_prelude.py --task email --voice examples/voices/default \
+    --out runs/email-voice-0.jsonl
+```
+
+Each message's record goes into `--out` as one line of JSON as soon as it's done: the source, the
+preference, the article, the cold answer, the answer, the user's verdict and edit, the cost, the
+models that wrote each, and the tokens each side used. A message that fails is recorded with its
+error and whatever it had made, and left out of the mean. Three failures in a row stop the run: a
+wrong model name or an outage would otherwise be paid for on every message. The run ends with a
+summary: the mean cost, how many were accepted as written, and the tokens. The command exits 1 when
+the run stopped or nothing finished. `runs/` is ignored by git; the records hold whole articles
+from the data sets.
+
+Every message takes one call to the writer for the cold answer, up to two more for a voice (the
+rewrite and the cut pass), and one or two to the user. The models need Anthropic credentials, as the
+package's do. A first run downloads every source whole before it draws its sample; the Elsevier
+corpus is a zip of about a gigabyte, kept in `~/.cache/ai-voice-learner/`.
+
+### Where This Port Departs From the Paper
+
+The tasks' prompts, the users' preferences, the sources and the sampling procedure are PRELUDE's.
+These differ:
+
+- **Claude plays the user**, Claude Opus 5.5 unless `--user-model` names another. PRELUDE used
+  GPT-4 for the user and the agent. The numbers here don't compare with the paper's; CIPHER gets
+  rerun under this user for the comparison
+- **No temperature.** PRELUDE called its models at temperature 0. The model port sets none; two
+  runs of the same sample differ
+- **A yes has to come first.** PRELUDE took any judgement holding "yes" anywhere as acceptance,
+  which a long answer can trip. Here the judgement has to start with it, past any punctuation or
+  emphasis
+- **Tokens by a regular expression.** A hyphenated word, a number, an ellipsis and an emoji with its
+  modifiers are a token each. PRELUDE tokenized with NLTK, which splits a contraction in two and
+  treats some abbreviations and symbols its own way; a cost can differ wherever those come up
+- **Python's shuffle.** The sample is drawn PRELUDE's way (each source shuffled, an equal share
+  from each, the whole shuffled again), with Python's generator in place of numpy's. A seed draws
+  different articles from the paper's
+- **Three sources moved.** SLF5K and the Elsevier corpus loaded through scripts Hugging Face no
+  longer runs. SLF5K's data file is read directly; the Elsevier corpus is read from the zip its
+  script downloaded, its papers in order of name, the first 80% as the training split. PRELUDE's
+  2022 dump of Simple English Wikipedia is gone, and the 2023 one replaces it, with the same filter
+  on length
+- **A failed call fails its message.** PRELUDE retried until a call worked. Here the message is
+  recorded as failed and the run goes on, up to three failures in a row
+
+The code that departs says so where it does it. `docs/decisions/0010` has the reasons.
+
+PRELUDE's code is under the MIT license; `voice_eval/prelude/LICENSE` is its notice, for the
+prompts and preferences ported here.

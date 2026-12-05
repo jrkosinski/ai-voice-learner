@@ -1,0 +1,208 @@
+"""The command line that runs PRELUDE's benchmark against an agent."""
+
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import run_prelude
+from fakes import FakeModel
+from voice_eval.prelude.sources import Source
+from voice_learner.adapters.claude import DEFAULT_MODEL, ClaudeModel
+from voice_learner.ports.model import Model, ModelRejectedError, ModelUnavailableError
+
+ROOT = Path(__file__).resolve().parents[1]
+ROW = {
+    "article": "A story.",
+    "post": "A post.",
+    "abstract": "An abstract.",
+    "title": "A title",
+    "author_highlights": ["A highlight"],
+    "text": '"' + "w " * 600 + '"',
+}
+
+
+def rows(_source: Source) -> Sequence[Mapping[str, Any]]:
+    return [ROW] * 4
+
+
+def answer(_system: str, prompt: str) -> str:
+    return "No." if prompt.endswith("Please answer yes or no.") else "Some text."
+
+
+class Models:
+    """Every model the run asks for, by name, each a fake."""
+
+    def __init__(self) -> None:
+        self.made: dict[str, FakeModel] = {}
+
+    def __call__(self, name: str) -> Model:
+        """The fake model of that name, made the first time it's asked for."""
+        self.made[name] = self.made.get(name) or FakeModel(answers=answer, name=name)
+        return self.made[name]
+
+
+def main(args: list[str], models: Models | None = None) -> int:
+    made = models or Models()
+    return run_prelude.main(
+        args,
+        model_for=made,
+        voice_model=lambda settings: made(f"voice:{settings.name}:{settings.effort}"),
+        rows=rows,
+    )
+
+
+def test_a_run_writes_a_record_per_message_and_says_how_it_went(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "runs" / "cold.jsonl"
+    code = main(["--task", "summarization", "--count", "5", "--seed", "1", "--out", str(out)])
+    assert code == 0
+    records = [json.loads(line) for line in out.read_text().splitlines()]
+    assert len(records) == 5
+    assert {record["cost"] for record in records} == {0}
+    assert all(record["accepted"] is False for record in records)
+    said = capsys.readouterr().out
+    assert "5 messages, 0 failed, 0 accepted as written" in said
+    assert "mean cost 0.0" in said
+
+
+def test_the_writer_and_the_user_are_the_models_named(tmp_path: Path) -> None:
+    models = Models()
+    args = ["--task", "email", "--count", "4", "--out", str(tmp_path / "r.jsonl")]
+    main([*args, "--model", "writer-x", "--user-model", "user-y"], models)
+    assert sorted(models.made) == ["user-y", "writer-x"]
+    assert all("yes or no" not in prompt for _, prompt in models.made["writer-x"].calls)
+
+
+def test_the_voice_rewrites_with_its_own_settings_and_the_cold_answer_is_the_cold_runs(
+    tmp_path: Path,
+) -> None:
+    voice = tmp_path / "voice"
+    voice.mkdir()
+    (voice / "voice.toml").write_text('name = "mine"\n\n[model]\neffort = "high"\n')
+    (voice / "WritingStyle.md").write_text("## Short\n\nShort sentences.\n")
+    models = Models()
+    args = ["--task", "summarization", "--count", "5", "--out", str(tmp_path / "r.jsonl")]
+    assert main([*args, "--voice", str(voice), "--user-model", "user"], models) == 0
+    assert sorted(models.made) == [DEFAULT_MODEL, "user", "voice:mine:high"]
+    assert all("<rules>" not in system for system, _ in models.made[DEFAULT_MODEL].calls)
+    assert all("<rules>" in system for system, _ in models.made["voice:mine:high"].calls)
+
+
+def test_a_count_too_small_to_sample_stops_the_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "r.jsonl"
+    assert main(["--task", "summarization", "--count", "2", "--out", str(out)]) == 1
+    assert not out.exists()
+    assert "at least 5" in capsys.readouterr().err
+
+
+def test_a_run_wont_write_over_an_earlier_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "r.jsonl"
+    out.write_text("earlier\n")
+    assert main(["--task", "email", "--count", "4", "--out", str(out)]) == 1
+    assert out.read_text() == "earlier\n"
+    assert "exists" in capsys.readouterr().err
+
+
+def test_a_model_that_cant_be_set_up_stops_the_run_before_it_starts(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def no_key(_name: str) -> Model:
+        raise ModelRejectedError("no credentials")
+
+    out = tmp_path / "r.jsonl"
+    code = run_prelude.main(
+        ["--task", "email", "--count", "4", "--out", str(out)],
+        model_for=no_key,
+        voice_model=ClaudeModel.from_settings,
+        rows=rows,
+    )
+    assert code == 1
+    assert not out.exists()
+    assert "no credentials" in capsys.readouterr().err
+
+
+def test_claude_is_the_default_with_its_default_effort(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    default = run_prelude.claude(DEFAULT_MODEL)
+    other = run_prelude.claude("claude-sonnet-5-5")
+    assert isinstance(default, ClaudeModel)
+    assert isinstance(other, ClaudeModel)
+    assert (default.effort, other.effort) == ("medium", None)
+
+
+def test_a_voice_that_cant_be_read_stops_the_run_with_a_message(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "r.jsonl"
+    args = ["--task", "email", "--voice", str(tmp_path / "typo"), "--out", str(out)]
+    assert main(args) == 1
+    assert "no voice folder" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_a_missing_eval_group_says_how_to_install_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def missing(_source: Source) -> Sequence[Mapping[str, Any]]:
+        raise ModuleNotFoundError("No module named 'datasets'")
+
+    out = tmp_path / "r.jsonl"
+    code = run_prelude.main(
+        ["--task", "email", "--count", "4", "--out", str(out)],
+        model_for=Models(),
+        voice_model=ClaudeModel.from_settings,
+        rows=missing,
+    )
+    assert code == 1
+    assert "--group eval" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_an_output_that_cant_be_written_stops_the_run_before_any_download(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    read: list[str] = []
+
+    def counted(source: Source) -> Sequence[Mapping[str, Any]]:
+        read.append(source.name)
+        return rows(source)
+
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    code = run_prelude.main(
+        ["--task", "email", "--count", "4", "--out", str(blocker / "r.jsonl")],
+        model_for=Models(),
+        voice_model=ClaudeModel.from_settings,
+        rows=counted,
+    )
+    assert (code, read) == (1, [])
+    assert capsys.readouterr().err
+
+
+def test_a_run_that_stops_on_failures_says_so_and_exits_with_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def down(name: str) -> Model:
+        def fail(_system: str, _prompt: str) -> str:
+            raise ModelUnavailableError("overloaded")
+
+        return FakeModel(answers=fail, name=name)
+
+    out = tmp_path / "r.jsonl"
+    code = run_prelude.main(
+        ["--task", "summarization", "--count", "5", "--out", str(out)],
+        model_for=down,
+        voice_model=ClaudeModel.from_settings,
+        rows=rows,
+    )
+    assert code == 1
+    assert len(out.read_text().splitlines()) == 3
+    assert "stopped after 3 failures in a row" in capsys.readouterr().err
