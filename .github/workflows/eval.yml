@@ -1,0 +1,115 @@
+name: Eval
+
+# PRELUDE's benchmark, run by hand from the Actions tab by someone with write access. Each run is
+# paid for with the key in the eval environment. eval/README.md says what it measures and how to
+# set the environment up; docs/decisions/0011 says why it runs this way.
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: The task, or both
+        type: choice
+        options: [summarization, email, both]
+        default: summarization
+      voice:
+        description: A voice folder in the repo to rewrite the answers in; empty for the cold answer
+        type: string
+        default: ""
+      count:
+        description: Messages to draw for each task (the paper drew 200)
+        type: number
+        default: 20
+      seed:
+        description: The sample's seed
+        type: number
+        default: 0
+      model:
+        description: The cold answer's model; empty for the default
+        type: string
+        default: ""
+      user-model:
+        description: The user's model; empty for the default
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  prelude:
+    name: PRELUDE (${{ matrix.task }})
+    runs-on: ubuntu-latest
+    # GitHub's limit for a job on a hosted runner; the benchmark step stops short of it.
+    timeout-minutes: 360
+    # The Anthropic key is a secret of this environment, which lets only main deploy to it.
+    environment: eval
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(inputs.task == 'both' && '["summarization", "email"]' || format('["{0}"]', inputs.task)) }}
+    steps:
+      - name: The eval environment has the key
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::error::The eval environment has no ANTHROPIC_API_KEY secret."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+      # Each task's data sets are downloaded once and kept in the cache, until the code that reads
+      # them changes.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        id: data
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/ai-voice-learner
+          key: prelude-data-${{ matrix.task }}-${{ hashFiles('eval/voice_eval/prelude/sources.py', 'eval/voice_eval/prelude/hub.py') }}
+      - name: Download the task's sources
+        if: steps.data.outputs.cache-hit != 'true'
+        env:
+          TASK: ${{ matrix.task }}
+        run: uv run --frozen --group eval python eval/run_prelude.py --task "$TASK" --fetch-only
+      # Saved before the run: a run that fails still leaves the data for the next one.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        if: steps.data.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cache/huggingface
+            ~/.cache/ai-voice-learner
+          key: ${{ steps.data.outputs.cache-primary-key }}
+      - name: Run the benchmark
+        # Twenty minutes short of the job's limit, for the upload after it.
+        timeout-minutes: 340
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # The data is on the runner by now; the Hub isn't asked again, and can't rate-limit it.
+          HF_HUB_OFFLINE: "1"
+          HF_DATASETS_OFFLINE: "1"
+          TASK: ${{ matrix.task }}
+          VOICE: ${{ inputs.voice }}
+          COUNT: ${{ inputs.count }}
+          SEED: ${{ inputs.seed }}
+          MODEL: ${{ inputs.model }}
+          USER_MODEL: ${{ inputs.user-model }}
+        run: |
+          # Artifacts on a public repo are public: the records leave the articles out.
+          args=(--task "$TASK" --count "$COUNT" --seed "$SEED" --no-articles
+            --out "runs/prelude-$TASK.jsonl" --summary "$GITHUB_STEP_SUMMARY")
+          if [ -n "$VOICE" ]; then args+=(--voice "$VOICE"); fi
+          if [ -n "$MODEL" ]; then args+=(--model "$MODEL"); fi
+          if [ -n "$USER_MODEL" ]; then args+=(--user-model "$USER_MODEL"); fi
+          uv run --frozen --group eval python eval/run_prelude.py "${args[@]}"
+      # Kept whatever happened to the run, timeouts and cancels too: what it finished was paid for.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: always()
+        with:
+          name: prelude-${{ matrix.task }}
+          path: runs/
+          if-no-files-found: warn

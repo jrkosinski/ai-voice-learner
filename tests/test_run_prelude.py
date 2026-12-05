@@ -206,3 +206,161 @@ def test_a_run_that_stops_on_failures_says_so_and_exits_with_an_error(
     assert code == 1
     assert len(out.read_text().splitlines()) == 3
     assert "stopped after 3 failures in a row" in capsys.readouterr().err
+
+
+def test_a_run_can_leave_the_articles_out_of_its_records(tmp_path: Path) -> None:
+    out = tmp_path / "r.jsonl"
+    main(["--task", "summarization", "--count", "5", "--out", str(out), "--no-articles"])
+    records = [json.loads(line) for line in out.read_text().splitlines()]
+    assert all("article" not in record and record["row"] in range(4) for record in records)
+
+
+def test_a_run_adds_a_summary_in_markdown_where_its_asked(tmp_path: Path) -> None:
+    summary = tmp_path / "summary.md"
+    summary.write_text("Earlier.\n")
+    args = ["--task", "summarization", "--count", "5", "--seed", "3"]
+    main([*args, "--out", str(tmp_path / "r.jsonl"), "--summary", str(summary)])
+    text = summary.read_text()
+    assert text.startswith("Earlier.\n")
+    assert "## PRELUDE: summarization, cold" in text
+    assert "| Messages | 5 |" in text
+    assert "| Mean cost | 0.0 |" in text
+    assert f"| Writer | {DEFAULT_MODEL} |" in text
+    assert "| Seed | 3 |" in text
+
+
+def test_a_voice_runs_summary_names_the_voice(tmp_path: Path) -> None:
+    summary = tmp_path / "summary.md"
+    voice = ROOT / "examples" / "voices" / "default"
+    args = ["--task", "summarization", "--count", "5", "--voice", str(voice)]
+    main([*args, "--out", str(tmp_path / "r.jsonl"), "--summary", str(summary)])
+    assert f"## PRELUDE: summarization, in the voice at {voice}" in summary.read_text()
+
+
+def test_fetching_only_reads_every_source_and_writes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read: list[str] = []
+
+    def counted(source: Source) -> Sequence[Mapping[str, Any]]:
+        read.append(source.name)
+        return rows(source)
+
+    def no_models(name: str) -> Model:
+        raise AssertionError(f"fetching asked for a model: {name}")
+
+    monkeypatch.chdir(tmp_path)
+    code = run_prelude.main(
+        ["--task", "email", "--fetch-only"],
+        model_for=no_models,
+        voice_model=ClaudeModel.from_settings,
+        rows=counted,
+    )
+    assert code == 0
+    assert read == ["slf5k", "ccby", "ampere", "paper_tweet"]
+    assert list(tmp_path.iterdir()) == []
+    assert "4 sources" in capsys.readouterr().out
+
+
+def test_a_run_needs_somewhere_to_write(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(["--task", "email"])
+    assert stopped.value.code == 2
+    assert "--out" in capsys.readouterr().err
+
+
+def test_fetching_without_the_eval_group_says_how_to_install_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def missing(_source: Source) -> Sequence[Mapping[str, Any]]:
+        raise ModuleNotFoundError("No module named 'datasets'")
+
+    code = run_prelude.main(
+        ["--task", "email", "--fetch-only"],
+        model_for=Models(),
+        voice_model=ClaudeModel.from_settings,
+        rows=missing,
+    )
+    assert code == 1
+    assert "--group eval" in capsys.readouterr().err
+
+
+def test_a_stopped_runs_summary_says_it_stopped(tmp_path: Path) -> None:
+    def down(name: str) -> Model:
+        def fail(_system: str, _prompt: str) -> str:
+            raise ModelUnavailableError("overloaded")
+
+        return FakeModel(answers=fail, name=name)
+
+    summary = tmp_path / "summary.md"
+    args = ["--task", "summarization", "--count", "5", "--out", str(tmp_path / "r.jsonl")]
+    run_prelude.main(
+        [*args, "--summary", str(summary)],
+        model_for=down,
+        voice_model=ClaudeModel.from_settings,
+        rows=rows,
+    )
+    text = summary.read_text()
+    assert "| Mean cost | none |" in text
+    assert "Stopped after 3 failures in a row." in text
+
+
+def test_a_run_that_breaks_off_still_writes_its_summary(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def breaks(_system: str, _prompt: str) -> str:
+        calls.append("call")
+        if len(calls) == 4:
+            raise RuntimeError("broke off")
+        return "Yes."
+
+    summary = tmp_path / "summary.md"
+    args = ["--task", "summarization", "--count", "5", "--out", str(tmp_path / "r.jsonl")]
+    with pytest.raises(RuntimeError, match="broke off"):
+        run_prelude.main(
+            [*args, "--summary", str(summary)],
+            model_for=lambda name: FakeModel(answers=breaks, name=name),
+            voice_model=ClaudeModel.from_settings,
+            rows=rows,
+        )
+    text = summary.read_text()
+    assert "| Messages | 1 |" in text
+    assert "Broke off after 1 message." in text
+
+
+def test_a_summary_that_cant_be_written_stops_the_run_before_any_download(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    read: list[str] = []
+
+    def counted(source: Source) -> Sequence[Mapping[str, Any]]:
+        read.append(source.name)
+        return rows(source)
+
+    out = tmp_path / "r.jsonl"
+    code = run_prelude.main(
+        ["--task", "email", "--out", str(out), "--summary", str(tmp_path / "no" / "s.md")],
+        model_for=Models(),
+        voice_model=ClaudeModel.from_settings,
+        rows=counted,
+    )
+    assert (code, read) == (1, [])
+    assert not out.exists()
+    assert capsys.readouterr().err
+
+
+def test_the_summary_names_the_models_that_wrote(tmp_path: Path) -> None:
+    def fallback(name: str) -> Model:
+        return FakeModel(answers=answer, name=f"{name}-fallback")
+
+    summary = tmp_path / "summary.md"
+    args = ["--task", "summarization", "--count", "5", "--out", str(tmp_path / "r.jsonl")]
+    run_prelude.main(
+        [*args, "--summary", str(summary)],
+        model_for=fallback,
+        voice_model=ClaudeModel.from_settings,
+        rows=rows,
+    )
+    text = summary.read_text()
+    assert f"| Writer | {DEFAULT_MODEL}-fallback |" in text
+    assert f"| User | {DEFAULT_MODEL}-fallback |" in text

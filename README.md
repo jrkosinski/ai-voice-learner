@@ -134,7 +134,8 @@ comes back with it. `docs/decisions/0009` says why.
 The proof is a measured eval: how much less a person edits a draft rewritten in their voice. The
 first data set is PRELUDE's benchmark, where a model plays users with hidden preferences and edits
 what an agent writes. `eval/` runs it against the model's cold answer, or that answer rewritten in
-a voice. No numbers yet. `eval/README.md` says how to run it and where it departs from the paper.
+a voice, on a machine or by hand from the Actions tab. No numbers yet. `eval/README.md` says how to
+run it and where it departs from the paper.
 
 ## Development
 

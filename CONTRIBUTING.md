@@ -59,7 +59,8 @@ reasons. Dependabot proposes the updates for all of them but the Go version.
 ## Secrets
 
 Keys belong in the environment, never in a file. The API key for the Claude adapter is
-`ANTHROPIC_API_KEY`.
+`ANTHROPIC_API_KEY`. The Eval workflow reads it from the secrets of the `eval` environment, which only main may deploy
+to.
 
 - **Caught at commit time.** The hook stops the commit, and the key never reaches the history.
   Unstage it, move it to the environment, and commit again. Don't add it to `.gitleaksignore`: the

@@ -1,5 +1,6 @@
 """PRELUDE's loop: each message answered, edited by the user, costed and learned from."""
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 
@@ -162,3 +163,15 @@ def test_an_unfinished_edit_keeps_the_verdict() -> None:
         Usage(output_tokens=6),
         "cut off: Summary of Review 0.",
     )
+
+
+def test_a_record_names_its_row_and_can_leave_its_article_out() -> None:
+    message = Message(source="imdb", preference="p", article="A whole review.", row=41)
+    record = next(iter(run(SUMMARIZATION, [message], Agent(), User())))
+    assert record.row == 41
+    assert json.loads(record.to_json())["article"] == "A whole review."
+    without = json.loads(record.to_json(articles=False))
+    assert "article" not in without
+    assert (without["source"], without["row"]) == ("imdb", 41)
+    expected = hashlib.sha256(b"A whole review.").hexdigest()[:16]
+    assert record.fingerprint == without["fingerprint"] == expected

@@ -44,11 +44,16 @@ class Task:
 
 @dataclass(frozen=True, slots=True)
 class Message:
-    """One article of a sample: where it came from, and the preference of the user it goes to."""
+    """One article of a sample: where it came from, and the preference of the user it goes to.
+
+    `row` is the article's place in its source's training split, which finds it again; None for a
+    message that didn't come from a sample.
+    """
 
     source: str
     preference: str
     article: str
+    row: int | None = None
 
 
 SUMMARIZATION = Task(
@@ -125,6 +130,6 @@ def sample(
         generator.shuffle(kept)
         for index in kept[:share]:
             article = source.article(found[index]) or ""
-            messages.append(Message(source.name, preference, article.strip()))
+            messages.append(Message(source.name, preference, article.strip(), row=index))
     generator.shuffle(messages)
     return messages

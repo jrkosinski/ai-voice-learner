@@ -69,9 +69,9 @@ warn_unreachable = true
 files = ["src", "tests", "scripts", "eval"]
 mypy_path = "scripts:tests:eval"
 
-# The eval group's data sets package, imported only where the eval reads from Hugging Face.
+# The eval group's Hugging Face packages, imported only where the eval reads from the Hub.
 [[tool.mypy.overrides]]
-module = ["datasets"]
+module = ["datasets", "huggingface_hub"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

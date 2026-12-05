@@ -6,7 +6,11 @@ r"""Run PRELUDE's benchmark against an agent, and keep a record of every message
 Without `--voice`, the user edits the model's cold answer. With `--voice FOLDER`, it edits that
 answer rewritten in the voice. Each message's record goes into `--out` as a line of JSON the moment
 it's done; a run cut short keeps what it finished. A run never writes over an earlier one. The
-summary at the end gives the mean cost and the tokens the writer and the user used.
+summary at the end gives the mean cost and the tokens the writer and the user used; `--summary`
+adds it, as Markdown, to the end of a file, even when the run breaks off.
+
+`--no-articles` leaves each article out of its record, which names the source and the row that find
+it again. `--fetch-only` downloads every source of the task and stops, calling no model.
 
 Claude Opus 5.5 writes the cold answer and plays the user unless `--model` or `--user-model` names
 another. A voice rewrites with the model and effort its settings name, as the package does. The
@@ -19,8 +23,10 @@ after failures in a row. `eval/README.md` has what's measured and how it departs
 from __future__ import annotations
 
 import argparse
+import contextlib
 import sys
 import zipfile
+from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -28,14 +34,15 @@ from voice_eval.prelude import hub
 from voice_eval.prelude.agents import Agent, Cold, InVoice
 from voice_eval.prelude.run import STOP_AFTER, Record, Summary, run, summarize
 from voice_eval.prelude.sources import Row, Source
-from voice_eval.prelude.tasks import TASKS, sample
+from voice_eval.prelude.tasks import TASKS, Task, sample
 from voice_eval.prelude.user import SimulatedUser
 from voice_learner.adapters.claude import DEFAULT_EFFORT, DEFAULT_MODEL, ClaudeModel
 from voice_learner.adapters.voice_folder import VoiceFolder
-from voice_learner.core.voice import Settings
+from voice_learner.core.voice import Settings, Voice
 from voice_learner.ports.model import Model, ModelError, Usage
 
 INSTALL = "the eval's packages are in its group: uv run --group eval python eval/run_prelude.py"
+SOURCE_ERRORS = (ValueError, OSError, zipfile.BadZipFile, ImportError)
 
 
 def claude(name: str) -> Model:
@@ -58,40 +65,63 @@ def main(
     parser.add_argument("--seed", type=int, default=0, help="the sample's seed (0)")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="the cold answer's model")
     parser.add_argument("--user-model", default=DEFAULT_MODEL, help="the user's model")
-    parser.add_argument("--out", type=Path, required=True, help="the JSON lines file to write")
+    parser.add_argument("--out", type=Path, help="the JSON lines file to write")
+    parser.add_argument("--summary", type=Path, help="a file to add the summary to, as Markdown")
+    parser.add_argument("--no-articles", action="store_true", help="leave articles out of records")
+    parser.add_argument("--fetch-only", action="store_true", help="download the sources and stop")
     args = parser.parse_args(argv)
 
-    out: Path = args.out
     task = TASKS[args.task]
+    if args.fetch_only:
+        return _fetch(task, rows)
+    if args.out is None:
+        parser.error("--out is needed, unless --fetch-only")
+    out: Path = args.out
     if out.exists():
         return _stop(f"{out} exists; a run doesn't write over an earlier one")
-    try:
-        cold = Cold(model_for(args.model))
-        agent: Agent = cold
-        if args.voice:
-            voice = VoiceFolder(args.voice).load()
-            agent = InVoice(cold, voice_model(voice.settings), voice)
-        user = SimulatedUser(model_for(args.user_model), task)
-        out.parent.mkdir(parents=True, exist_ok=True)
-        file = out.open("x", encoding="utf-8")
-    except (ModelError, ValueError, OSError) as error:
-        return _stop(str(error))
-    try:
-        messages = sample(task, count=args.count, seed=args.seed, rows=rows)
-    except (ValueError, OSError, zipfile.BadZipFile, ImportError) as error:
-        file.close()
-        out.unlink()
-        return _stop(f"{error}; {INSTALL}" if isinstance(error, ImportError) else str(error))
 
-    records: list[Record] = []
-    with file:
-        for record in run(task, messages, agent, user):
-            file.write(record.to_json() + "\n")
-            file.flush()
-            records.append(record)
-    summary = summarize(records)
+    with contextlib.ExitStack() as files:
+        voice: Voice | None = None
+        try:
+            cold = Cold(model_for(args.model))
+            agent: Agent = cold
+            if args.voice:
+                voice = VoiceFolder(args.voice).load()
+                agent = InVoice(cold, voice_model(voice.settings), voice)
+            user = SimulatedUser(model_for(args.user_model), task)
+            summary_file = (
+                files.enter_context(args.summary.open("a", encoding="utf-8"))
+                if args.summary
+                else None
+            )
+            out.parent.mkdir(parents=True, exist_ok=True)
+            file = files.enter_context(out.open("x", encoding="utf-8"))
+        except (ModelError, ValueError, OSError) as error:
+            return _stop(str(error))
+        try:
+            messages = sample(task, count=args.count, seed=args.seed, rows=rows)
+        except SOURCE_ERRORS as error:
+            file.close()
+            out.unlink()
+            return _stop(_source_error(error))
+
+        records: list[Record] = []
+        finished = False
+        try:
+            for record in run(task, messages, agent, user):
+                file.write(record.to_json(articles=not args.no_articles) + "\n")
+                file.flush()
+                records.append(record)
+            finished = True
+        finally:
+            summary = summarize(records)
+            stopped = finished and len(records) < len(messages)
+            if summary_file is not None:
+                note = _note(records, finished=finished, stopped=stopped)
+                summary_file.write(markdown(summary, records, args, voice, note=note))
+
     sys.stdout.write(describe(summary) + "\n")
-    if len(records) < len(messages):
+    if stopped:
         return _stop(f"stopped after {STOP_AFTER} failures in a row")
     return 0 if summary.mean_cost is not None else 1
 
@@ -103,6 +133,72 @@ def describe(summary: Summary) -> str:
         f"{summary.messages} messages, {summary.failed} failed, {summary.accepted} accepted as "
         f"written; {mean}\nwriter: {_tokens(summary.writer)}; user: {_tokens(summary.user)}"
     )
+
+
+def markdown(
+    summary: Summary,
+    records: Sequence[Record],
+    args: argparse.Namespace,
+    voice: Voice | None,
+    *,
+    note: str = "",
+) -> str:
+    """The run's summary and settings as a Markdown section, for a CI job's summary.
+
+    The models named are those that wrote, from the records, which can include a fallback; the
+    ones asked for stand in when nothing was written.
+    """
+    agent = f"in the voice at {args.voice}" if voice else "cold"
+    mean = "none" if summary.mean_cost is None else f"{summary.mean_cost:.1f}"
+    rows = [
+        ("Messages", str(summary.messages)),
+        ("Failed", str(summary.failed)),
+        ("Accepted as written", str(summary.accepted)),
+        ("Mean cost", mean),
+        ("Writer", _models([record.draft_model for record in records], args.model)),
+    ]
+    if voice:
+        asked = voice.settings.model or DEFAULT_MODEL
+        rows.append(("Rewriter", _models([record.model for record in records], asked)))
+    rows += [
+        ("User", _models([record.user_model for record in records], args.user_model)),
+        ("Seed", str(args.seed)),
+        ("Writer's tokens", _tokens(summary.writer)),
+        ("User's tokens", _tokens(summary.user)),
+    ]
+    table = "\n".join(f"| {name} | {value} |" for name, value in rows)
+    ending = f"\n{note}\n" if note else ""
+    return f"\n## PRELUDE: {args.task}, {agent}\n\n| | |\n|---|---|\n{table}\n{ending}"
+
+
+def _note(records: Sequence[Record], *, finished: bool, stopped: bool) -> str:
+    if not finished:
+        count = len(records)
+        return f"Broke off after {count} message{'' if count == 1 else 's'}."
+    return f"Stopped after {STOP_AFTER} failures in a row." if stopped else ""
+
+
+def _models(found: Sequence[str | None], asked: str) -> str:
+    counts = Counter(name for name in found if name)
+    if not counts:
+        return asked
+    if len(counts) == 1:
+        return next(iter(counts))
+    return ", ".join(f"{name} ({count})" for name, count in counts.most_common())
+
+
+def _fetch(task: Task, rows: Callable[[Source], Sequence[Row]]) -> int:
+    try:
+        for source, _ in task.users:
+            rows(source)
+    except SOURCE_ERRORS as error:
+        return _stop(_source_error(error))
+    sys.stdout.write(f"{task.name}: {len(task.users)} sources read\n")
+    return 0
+
+
+def _source_error(error: Exception) -> str:
+    return f"{error}; {INSTALL}" if isinstance(error, ImportError) else str(error)
 
 
 def _stop(message: str) -> int:
