@@ -31,3 +31,8 @@ repos:
         language: unsupported
         types_or: [python, pyi]
         pass_filenames: false
+      - id: actionlint
+        name: actionlint
+        entry: uv run --frozen --isolated --only-group workflows actionlint
+        language: unsupported
+        files: ^\.github/workflows/.+\.ya?ml$

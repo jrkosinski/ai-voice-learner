@@ -1,6 +1,6 @@
 [project]
 name = "ai-voice-learner"
-version = "0.0.0"
+version = "0.0.1"
 description = "Learns a writer's voice from the edits they make to machine drafts, then drafts in it."
 readme = "README.md"
 license = "MIT"
@@ -31,7 +31,7 @@ module-name = "voice_learner"
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests"]
+src = ["src", "tests", "scripts"]
 
 [tool.ruff.lint]
 select = [
@@ -64,10 +64,12 @@ convention = "google"
 [tool.mypy]
 strict = true
 warn_unreachable = true
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
+mypy_path = "scripts"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts"]
 addopts = [
     "-ra",
     "--import-mode=importlib",
@@ -95,4 +97,11 @@ dev = [
     "pytest-cov>=7.1.0",
     "pytest-socket>=0.8.1",
     "ruff>=0.17.6",
+]
+release = [
+    "twine>=7.0.0",
+]
+workflows = [
+    "actionlint-py>=1.7.12.25",
+    "shellcheck-py>=0.11.0.1",
 ]
