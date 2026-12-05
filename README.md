@@ -11,8 +11,8 @@ turns the patterns that hold up into rules the next draft follows.
 
 Nothing works end to end yet. Built so far: the tooling, CI and the release pipeline; the pair, the
 record of one correction that everything else learns from; the voice folder the learner reads and
-writes; the model; drafting and rewriting in a voice, as a library; and the checks and the cut
-pass. The learner comes in pull requests from here.
+writes; the model; drafting and rewriting in a voice, as a library; the checks and the cut pass;
+and PRELUDE's benchmark, run against the rewrite. The learner comes in pull requests from here.
 
 ## Pairs
 
@@ -110,6 +110,8 @@ is answering wins, and the model's text isn't written. A read-only document is l
 rewrite keeps the original in its baseline. The path, the permissions and the time are checked
 before the model is asked. `docs/decisions/0008` says why.
 
+`MemoryWorkspace` keeps documents and baselines in memory, for writing without files.
+
 ## Checks and the Cut Pass
 
 `check(voice, text)` runs the rules' declared checks in plain code and returns each place a text
@@ -127,6 +129,13 @@ draft goes in. A voice with nothing in it yet skips the pass, and a voice can sw
 `cut_pass = false` under `[writing]` in its `voice.toml`. What the checks find in the text written
 comes back with it. `docs/decisions/0009` says why.
 
+## The Eval
+
+The proof is a measured eval: how much less a person edits a draft rewritten in their voice. The
+first data set is PRELUDE's benchmark, where a model plays users with hidden preferences and edits
+what an agent writes. `eval/` runs it against the model's cold answer, or that answer rewritten in
+a voice. No numbers yet. `eval/README.md` says how to run it and where it departs from the paper.
+
 ## Development
 
 Needs [uv](https://docs.astral.sh/uv/).
@@ -141,6 +150,7 @@ uv run ruff check                  # lint
 uv run ruff format                 # formatting
 uv run pre-commit run --all-files  # lint, formatting, types, file checks, staged secrets
 uv run pre-commit run gitleaks-history --hook-stage manual  # secrets in every commit
+uv run --group eval python eval/run_prelude.py --help      # the PRELUDE eval
 ```
 
 The secret scan is gitleaks, which pre-commit builds the first time it runs, with a Go toolchain it

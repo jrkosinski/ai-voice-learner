@@ -24,6 +24,7 @@ its GitHub release notes.
   voice as a cached system prompt and a baseline of what the model wrote kept in `.voice/`
 - `check`, the rules' declared checks run by plain code, and the cut pass: a second model call
   after every draft or rewrite that only cuts, switched per voice in `voice.toml`
+- `MemoryWorkspace`: documents and their baselines held in memory, for writing without files
 
 ## [0.0.1] - 2026-12-05
 

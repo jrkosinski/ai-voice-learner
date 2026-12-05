@@ -1,0 +1,135 @@
+"""PRELUDE's loop: each message answered by the agent, edited by the user, costed, learned from.
+
+A message whose answer or edit fails is recorded with the error, what it used and what it had made,
+and the run goes on; it counts as failed, and the mean cost leaves it out. PRELUDE retried a
+failing call until it worked. After `STOP_AFTER` failures in a row the run stops: a failure that
+keeps coming back, a wrong model name or an outage, would be paid for again on every message.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import asdict, dataclass, field, replace
+from typing import Protocol
+
+from voice_eval.prelude.agents import Agent, Answer
+from voice_eval.prelude.cost import edit_cost
+from voice_eval.prelude.failures import UnfinishedError
+from voice_eval.prelude.tasks import Message, Task
+from voice_eval.prelude.user import Edit
+from voice_learner.core.writing import WritingError
+from voice_learner.ports.model import ModelError, Usage
+
+STOP_AFTER = 3
+
+
+class Editor(Protocol):
+    """Whoever edits the agent's text: PRELUDE's simulated user, in a run."""
+
+    def edit(self, message: Message, text: str) -> Edit:
+        """Judge the text, and revise it if it falls short."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class Record:
+    """One message of a run: what was written, what the user made of it, the cost, the usage.
+
+    `draft_model` wrote the cold answer, `model` the answer, and `user_model` the user's last word.
+    """
+
+    index: int
+    source: str
+    preference: str
+    article: str
+    draft: str | None = None
+    answer: str | None = None
+    draft_model: str | None = None
+    model: str | None = None
+    user_model: str | None = None
+    edited: str | None = None
+    accepted: bool | None = None
+    judgement: str | None = None
+    cost: int | None = None
+    writer: Usage = field(default_factory=Usage)
+    user: Usage = field(default_factory=Usage)
+    error: str | None = None
+
+    def to_json(self) -> str:
+        """The record as one line of JSON."""
+        return json.dumps(asdict(self), ensure_ascii=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Summary:
+    """A run in brief: how many messages, how many failed or were accepted, and the mean cost."""
+
+    messages: int
+    failed: int
+    accepted: int
+    mean_cost: float | None
+    writer: Usage
+    user: Usage
+
+
+def run(task: Task, messages: Iterable[Message], agent: Agent, user: Editor) -> Iterator[Record]:
+    """Run the task's messages through the agent and the user, one record each, as they finish."""
+    in_a_row = 0
+    for index, message in enumerate(messages):
+        record = _message(task, index, message, agent, user)
+        yield record
+        in_a_row = in_a_row + 1 if record.error is not None else 0
+        if in_a_row == STOP_AFTER:
+            return
+
+
+def summarize(records: Sequence[Record]) -> Summary:
+    """Count the run's messages and average the cost over those that finished."""
+    costs = [record.cost for record in records if record.cost is not None]
+    return Summary(
+        messages=len(records),
+        failed=sum(record.error is not None for record in records),
+        accepted=sum(record.accepted is True for record in records),
+        mean_cost=sum(costs) / len(costs) if costs else None,
+        writer=sum((record.writer for record in records), Usage()),
+        user=sum((record.user for record in records), Usage()),
+    )
+
+
+def _message(task: Task, index: int, message: Message, agent: Agent, user: Editor) -> Record:
+    record = Record(index, message.source, message.preference, message.article)
+    try:
+        answer = agent.answer(task, message)
+    except UnfinishedError as error:
+        return replace(record, draft=error.draft, writer=error.usage, error=str(error))
+    except (ModelError, WritingError) as error:
+        return replace(record, writer=error.usage, error=str(error))
+    record = _answered(record, answer)
+    try:
+        edit = user.edit(message, answer.text)
+    except UnfinishedError as error:
+        return replace(record, judgement=error.judgement, user=error.usage, error=str(error))
+    except (ModelError, WritingError) as error:
+        return replace(record, user=error.usage, error=str(error))
+    agent.learn(message, answer.text, edit.text)
+    return replace(
+        record,
+        edited=edit.text,
+        accepted=edit.accepted,
+        judgement=edit.judgement,
+        cost=edit_cost(answer.text, edit.text),
+        user=edit.usage,
+        user_model=edit.model,
+    )
+
+
+def _answered(record: Record, answer: Answer) -> Record:
+    return replace(
+        record,
+        draft=answer.draft,
+        answer=answer.text,
+        writer=answer.usage,
+        draft_model=answer.draft_model,
+        model=answer.model,
+    )

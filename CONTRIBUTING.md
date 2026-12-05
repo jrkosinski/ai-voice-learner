@@ -10,8 +10,8 @@ pre-commit downloads for it, which takes a minute, once.
 - A branch and a pull request for each change, with one commit that says what changed and why
 - CI passes: the lock file matches `pyproject.toml`; every pre-commit hook passes; the secret scan
   finds nothing in the history; the wheel builds and ships its types; and the tests pass on every
-  supported Python version, with branch coverage of the package above the floor in
-  `pyproject.toml`
+  supported Python version, with branch coverage of the package and the evals above the floor
+  in `pyproject.toml`
 - A change a user would notice gets a line under `## [Unreleased]` in `CHANGELOG.md`
 - A decision about the architecture, the tooling or the process gets a short dated record in
   `docs/decisions/`, numbered after the last one
@@ -28,7 +28,7 @@ passes" are rules review holds, not settings GitHub enforces.
 the builtins that do I/O or run code built at runtime. Anything that needs the disk, the network,
 the clock or a model goes behind a port, with an adapter in `voice_learner.adapters`.
 
-**Types are strict.** mypy runs in strict mode over `src`, `tests` and `scripts`.
+**Types are strict.** mypy runs in strict mode over `src`, `tests`, `scripts` and `eval`.
 
 **Tests can't open a network connection.** pytest blocks sockets in the test process. A test can
 lift that with `@pytest.mark.enable_socket`, and a subprocess isn't covered, which is why review

@@ -4,6 +4,17 @@ What's open, newest first, dated.
 
 ## 2026-12-05
 
+- **The PRELUDE eval hasn't run.** There are no Anthropic credentials on this machine yet. Its
+  data reading was tried on the smaller sources; CNN/DailyMail, Wikipedia and the Elsevier zip
+  haven't been downloaded
+- **Its numbers won't compare with the paper's.** Claude plays the user where GPT-4 did, with no
+  temperature to pin. How far a run varies from the next is unknown until it's been run more than
+  once on a sample
+- **The cold and voice runs draw their own cold answers.** Sharing one set between them would make
+  the comparison exact, and the voice run cheaper
+- **A failed message is dropped from the mean.** If failures cluster in one source, the mean leans
+  away from it. Three failures in a row stopping a run is a first guess
+
 - **The cut pass hasn't met the model.** Whether it cuts without rewording, and how often its
   edit is thrown away, shows on the first live runs. The limits on how much longer a cut may come
   back, and on how few of the draft's words it may keep, are first guesses
