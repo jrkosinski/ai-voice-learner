@@ -39,6 +39,7 @@ PURE_STDLIB = frozenset(
         "statistics",
         "string",
         "textwrap",
+        "tomllib",
         "types",
         "typing",
     }

@@ -1,0 +1,392 @@
+"""A voice's documents: rules and essence as `## ` sections, with a `voice` block of data each."""
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from voice_learner.core.documents import (
+    Check,
+    ClaimData,
+    Evidence,
+    RuleData,
+    VoiceFormatError,
+    parse_essence,
+    parse_rules,
+)
+
+RULES = """\
+# Writing Style: Test
+
+How a test document reads.
+
+## 1. Fewer Words
+
+Say the thing.
+
+### Detail at the Reader's Level
+
+Give each fact at the precision the reader can use.
+
+## 2. Banned Words
+
+A short list.
+
+```voice
+pinned = true
+check = { words = ["load-bearing", "genuinely"], patterns = ["\\\\bso\\\\b"] }
+evidence = { for = 4, against = 1 }
+```
+
+## Contractions
+
+Use them.
+"""
+
+
+# Reading.
+
+
+def test_the_preamble_is_everything_before_the_first_rule() -> None:
+    rules = parse_rules(RULES)
+    assert rules.preamble == "# Writing Style: Test\n\nHow a test document reads.\n\n"
+
+
+def test_each_level_two_heading_starts_a_rule_and_subsections_stay_in_it() -> None:
+    rules = parse_rules(RULES)
+    assert [section.title for section in rules.sections] == [
+        "Fewer Words",
+        "Banned Words",
+        "Contractions",
+    ]
+    assert "### Detail at the Reader's Level" in rules.section("Fewer Words").text
+
+
+def test_a_rules_number_is_read_from_its_heading() -> None:
+    rules = parse_rules(RULES)
+    assert [section.number for section in rules.sections] == [1, 2, None]
+
+
+def test_a_rule_with_no_block_has_the_default_data() -> None:
+    assert parse_rules(RULES).section("Fewer Words").data == RuleData()
+
+
+def test_a_voice_block_is_read_as_the_rules_data() -> None:
+    assert parse_rules(RULES).section("Banned Words").data == RuleData(
+        pinned=True,
+        check=Check(words=("load-bearing", "genuinely"), patterns=(r"\bso\b",)),
+        evidence=Evidence(supporting=4, against=1),
+    )
+
+
+def test_a_heading_inside_a_code_block_isnt_a_rule() -> None:
+    text = "## Real\n\n````markdown\n## Not a rule\n```voice\npinned = true\n```\n````\n"
+    rules = parse_rules(text)
+    assert [section.title for section in rules.sections] == ["Real"]
+    assert rules.section("Real").data == RuleData()
+
+
+def test_a_closing_hash_sequence_isnt_part_of_the_title() -> None:
+    assert parse_rules("## Fewer Words ##\n").sections[0].title == "Fewer Words"
+
+
+def test_a_missing_rule_is_a_key_error() -> None:
+    with pytest.raises(KeyError, match="Nothing"):
+        parse_rules(RULES).section("Nothing")
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("## \n", "title"),
+        ("## 3. \n", "title"),
+        ("## Same\n\n## Same\n", "Same"),
+        ("Preamble\n\n```voice\npinned = true\n```\n", "preamble"),
+        ("## A\n\n```voice\npinned = true\n```\n\n```voice\npinned = true\n```\n", "two"),
+        ("## A\n\n```voice\npinned = true\n", "closed"),
+        ("## A\n\n```voice\npinned = \n```\n", "TOML"),
+        ("## A\n\n```voice\nmood = 'sunny'\n```\n", "mood"),
+        ("## A\n\n```voice\npinned = 'yes'\n```\n", "pinned"),
+        ("## A\n\n```voice\ncheck = { words = 'one' }\n```\n", "words"),
+        ("## A\n\n```voice\ncheck = { colours = ['red'] }\n```\n", "colours"),
+        ("## A\n\n```voice\ncheck = {}\n```\n", "check"),
+        ("## A\n\n```voice\ncheck = { words = [''] }\n```\n", "words"),
+        ("## A\n\n```voice\ncheck = { patterns = ['(unclosed'] }\n```\n", "pattern"),
+        ("## A\n\n```voice\nevidence = { for = -1 }\n```\n", "evidence"),
+        ("## A\n\n```voice\nevidence = { for = true }\n```\n", "evidence"),
+        ("## A\n\n```voice\nevidence = { maybe = 2 }\n```\n", "maybe"),
+        ("## A\n\n```voice\ncheck = 3\n```\n", "check"),
+        ("## A\n\n```voice\nevidence = 3\n```\n", "evidence"),
+        ('## A\n\n```voice\ncheck = { words = ["\\ud800"] }\n```\n', "TOML"),
+    ],
+    ids=[
+        "an empty title",
+        "a number with no title",
+        "two rules with one title",
+        "a block in the preamble",
+        "two blocks under one rule",
+        "a block never closed",
+        "a block that isn't TOML",
+        "an unknown key",
+        "pinned that isn't true or false",
+        "words that aren't a list",
+        "an unknown key in the check",
+        "an empty check",
+        "an empty word",
+        "a pattern that doesn't compile",
+        "negative evidence",
+        "evidence that's a boolean",
+        "an unknown key in the evidence",
+        "a check that isn't a table",
+        "evidence that isn't a table",
+        "a lone surrogate",
+    ],
+)
+def test_a_badly_formed_document_is_refused_with_the_reason(text: str, message: str) -> None:
+    with pytest.raises(VoiceFormatError, match=message):
+        parse_rules(text)
+
+
+def test_an_error_in_a_block_names_the_rule() -> None:
+    with pytest.raises(VoiceFormatError, match="'Banned Words'"):
+        parse_rules("## Banned Words\n\n```voice\nmood = 'sunny'\n```\n")
+
+
+# Writing back.
+
+
+def test_a_document_writes_back_exactly_as_it_was_read() -> None:
+    assert parse_rules(RULES).render() == RULES
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "\n", "No rules at all", "## Only\r\nWindows endings\r\n", "## Last\n\nNo final newline"],
+)
+def test_edge_documents_write_back_exactly(text: str) -> None:
+    assert parse_rules(text).render() == text
+
+
+def test_new_data_replaces_only_the_rules_block() -> None:
+    rules = parse_rules(RULES)
+    data = RuleData(pinned=True, evidence=Evidence(supporting=5, against=1))
+    updated = rules.with_data("Banned Words", data)
+    assert updated.section("Banned Words").data == data
+    assert updated.render() == RULES.replace(
+        'pinned = true\ncheck = { words = ["load-bearing", "genuinely"], '
+        'patterns = ["\\\\bso\\\\b"] }\nevidence = { for = 4, against = 1 }\n',
+        "pinned = true\nevidence = { for = 5, against = 1 }\n",
+    )
+
+
+def test_data_for_a_rule_with_no_block_adds_one_at_the_end_of_the_rule() -> None:
+    updated = parse_rules(RULES).with_data("Fewer Words", RuleData(pinned=True))
+    text = updated.render()
+    assert "the reader can use.\n\n```voice\npinned = true\n```\n\n## 2. Banned Words" in text
+    assert parse_rules(text).section("Fewer Words").data == RuleData(pinned=True)
+
+
+@pytest.mark.parametrize("title", ["Fewer Words", "Banned Words", "Contractions"])
+def test_adding_data_and_taking_it_away_leaves_the_text_as_it_was(title: str) -> None:
+    rules = parse_rules(RULES)
+    original = rules.section(title).data
+    there = rules.with_data(title, RuleData(pinned=True, check=Check(words=("whilst",))))
+    back = there.with_data(title, RuleData()).with_data(title, original)
+    assert back.render() == RULES
+
+
+def test_data_added_to_a_last_rule_with_no_final_newline_comes_off_cleanly() -> None:
+    text = "## Last\n\nNo final newline"
+    there = parse_rules(text).with_data("Last", RuleData(pinned=True))
+    assert parse_rules(there.render()).section("Last").data == RuleData(pinned=True)
+    assert there.with_data("Last", RuleData()).render() == text
+
+
+def test_written_data_reads_back_the_same() -> None:
+    data = RuleData(
+        pinned=True,
+        check=Check(words=("naïve", 'say "so"', "back\\slash"), patterns=("—", r"\s--\s")),
+        evidence=Evidence(supporting=12, against=3),
+    )
+    text = parse_rules(RULES).with_data("Contractions", data).render()
+    assert parse_rules(text).section("Contractions").data == data
+
+
+def test_written_data_holds_no_non_ascii_character() -> None:
+    data = RuleData(check=Check(patterns=("—", "\U0001f600")))
+    block = parse_rules(RULES).with_data("Contractions", data).section("Contractions").text
+    assert block.isascii()
+
+
+def test_a_block_written_with_no_blank_line_before_it_comes_off_cleanly() -> None:
+    text = "## A\nText\n```voice\npinned = true\n```\n"
+    assert parse_rules(text).with_data("A", RuleData()).render() == "## A\nText\n"
+
+
+def test_default_data_for_a_rule_with_no_block_changes_nothing() -> None:
+    assert parse_rules(RULES).with_data("Contractions", RuleData()).render() == RULES
+
+
+def test_a_word_that_isnt_valid_unicode_is_refused() -> None:
+    with pytest.raises(ValueError, match="Unicode"):
+        Check(words=("\ud800",))
+
+
+def test_the_document_remembers_the_text_it_was_read_from() -> None:
+    rules = parse_rules(RULES)
+    assert rules.with_data("Fewer Words", RuleData(pinned=True)).source == RULES
+
+
+# The essence.
+
+ESSENCE = """\
+# Essence
+
+## Plain and Blunt
+
+Says the thing.
+
+```voice
+pinned = true
+unifies = ["Fewer Words", "Banned Words"]
+```
+"""
+
+
+def test_the_essence_reads_its_claims_and_their_data() -> None:
+    essence = parse_essence(ESSENCE)
+    assert essence.section("Plain and Blunt").data == ClaimData(
+        pinned=True, unifies=("Fewer Words", "Banned Words")
+    )
+    assert essence.render() == ESSENCE
+
+
+@pytest.mark.parametrize(
+    ("block", "message"),
+    [
+        ("unifies = 'Fewer Words'", "unifies"),
+        ("unifies = ['']", "unifies"),
+        ("check = {}", "check"),
+    ],
+)
+def test_a_claim_takes_only_its_own_keys(block: str, message: str) -> None:
+    with pytest.raises(VoiceFormatError, match=message):
+        parse_essence(f"## Claim\n\n```voice\n{block}\n```\n")
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        ClaimData(unifies=("Fewer Words",)),
+        ClaimData(pinned=True),
+        ClaimData(pinned=True, unifies=("A",)),
+    ],
+)
+def test_claim_data_writes_back_and_reads_the_same(data: ClaimData) -> None:
+    text = parse_essence(ESSENCE).with_data("Plain and Blunt", data).render()
+    assert parse_essence(text).section("Plain and Blunt").data == data
+
+
+# Any text survives the trip.
+
+fragments = [
+    "#",
+    "## ",
+    "### ",
+    "\n",
+    "\r\n",
+    "```",
+    "````",
+    "~~~",
+    "voice",
+    "pinned = true",
+    "a",
+    " ",
+    "1. ",
+]
+markdownish = st.lists(st.sampled_from(fragments), max_size=40).map("".join)
+
+
+@given(markdownish)
+def test_any_text_writes_back_exactly_or_is_refused(text: str) -> None:
+    try:
+        rules = parse_rules(text)
+    except VoiceFormatError:
+        return
+    assert rules.render() == text
+
+
+# Edges the review found.
+
+
+@pytest.mark.parametrize("fence", ["~~~", "```"])
+def test_data_for_a_section_ending_inside_an_open_code_block_is_refused(fence: str) -> None:
+    with pytest.raises(VoiceFormatError, match="unclosed"):
+        parse_rules(f"## A\n\n{fence}\ncode\n").with_data("A", RuleData(pinned=True))
+
+
+def test_mixed_line_endings_come_back_exactly_after_an_add_and_a_remove() -> None:
+    text = "## A\r\nText\n"
+    there = parse_rules(text).with_data("A", RuleData(pinned=True))
+    assert parse_rules(there.render()).section("A").data == RuleData(pinned=True)
+    assert there.with_data("A", RuleData()).render() == text
+
+
+def test_an_indented_voice_block_is_ordinary_code() -> None:
+    text = "## A\n\n- item\n\n  ```voice\n  pinned = true\n  ```\n"
+    rules = parse_rules(text)
+    assert rules.section("A").data == RuleData()
+    updated = rules.with_data("A", RuleData(pinned=True)).render()
+    assert updated == text + "\n```voice\npinned = true\n```\n"
+
+
+@pytest.mark.parametrize(
+    ("heading", "number", "title"),
+    [
+        ("## 2.0 Migration", None, "2.0 Migration"),
+        ("## 1.5x Faster", None, "1.5x Faster"),
+        ("## 10. Banned Words", 10, "Banned Words"),
+        ("## 3.\tTabbed", 3, "Tabbed"),
+    ],
+)
+def test_a_number_needs_a_space_after_its_dot(heading: str, number: int | None, title: str) -> None:
+    section = parse_rules(heading + "\n").sections[0]
+    assert (section.number, section.title) == (number, title)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: ClaimData(unifies=("",)),
+        lambda: ClaimData(unifies=("\ud800",)),
+        lambda: ClaimData(pinned="yes"),  # type: ignore[arg-type]
+        lambda: RuleData(pinned="yes"),  # type: ignore[arg-type]
+        lambda: RuleData(check="load-bearing"),  # type: ignore[arg-type]
+        lambda: RuleData(evidence=3),  # type: ignore[arg-type]
+        lambda: ClaimData(unifies=(3,)),  # type: ignore[arg-type]
+    ],
+    ids=[
+        "an empty name",
+        "a lone surrogate",
+        "claim pinned that isn't a bool",
+        "rule pinned too",
+        "a check that isn't a Check",
+        "evidence that isn't an Evidence",
+        "a name that isn't text",
+    ],
+)
+def test_data_that_couldnt_be_read_back_is_refused_when_made(make: object) -> None:
+    with pytest.raises(ValueError):  # noqa: PT011
+        make()  # type: ignore[operator]
+
+
+def test_a_byte_order_mark_stays_in_the_preamble() -> None:
+    text = "\ufeff## 1. First\n\nx\n\n## 2. Second\n"
+    rules = parse_rules(text)
+    assert [section.title for section in rules.sections] == ["First", "Second"]
+    assert rules.preamble == "\ufeff"
+    assert rules.render() == text
+
+
+def test_unchanged_data_leaves_the_block_as_the_person_wrote_it() -> None:
+    text = "## A\n\n```voice\n# a note I keep\npinned   =   true\n```\n"
+    assert parse_rules(text).with_data("A", RuleData(pinned=True)).render() == text

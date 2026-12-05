@@ -14,6 +14,9 @@ its GitHub release notes.
 - A secret scan: gitleaks on staged changes at commit time, and on the whole history in CI
 - The pair, one correction kept as a before and an after with its channel, time, context and
   reason, and `pairs.jsonl`, the file a voice keeps its pairs in
+- The voice folder: rules and essence as Markdown sections with a `voice` block of data each,
+  settings in `voice.toml`, read and written without changing a byte the system didn't own
+- An example voice: the owner's default voice's rules
 
 ## [0.0.1] - 2026-12-05
 

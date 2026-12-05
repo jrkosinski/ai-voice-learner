@@ -1,0 +1,4 @@
+name = "default"
+
+[learning]
+graduate_after = 3

@@ -4,6 +4,24 @@ What's open, newest first, dated.
 
 ## 2026-12-05
 
+- **Only `## ` headings start a section.** A heading written underlined (`Title` then `---`), or
+  indented, is read as text in the section before it. A `voice` block counts only with its fence
+  at the start of a line; one indented, in a list or a quote, is ordinary code. Nothing in the
+  example voice does either
+- **The check that keeps work phrases out of the example voice runs only on the owner's machine.**
+  The phrases are in a private file, off this repo, and the test is skipped where that file isn't.
+  An earlier version of the test, on a branch before it was a pull request, listed them in the
+  open; GitHub keeps those commits by their exact hashes until it clears them
+- **A save can still lose a race.** Saving checks the file twice, the second time just before the
+  new file takes its place; an edit saved between that check and the swap is overwritten
+- **A `voice` block's text is written as ASCII.** Any other character in its data goes in as a TOML
+  escape (`\u2014` for an em dash), which keeps such characters out of the file and is harder to
+  read when a block holds non-English words
+- **Pinning isn't built.** `pinned` is read and written, but nothing yet tells a person's edit to a
+  rule from the system's; that comes with layer 3 and the view
+- **The settings hold only a name and the graduation threshold.** Switches for the learning
+  mechanisms join `voice.toml` as each mechanism is built
+
 - **Two writers to one `pairs.jsonl` at once aren't handled.** Each append is one write in append
   mode, and the duplicate check reads the file first; two processes appending together could both
   write the same pair, or interleave. Nothing writes pairs from two places yet

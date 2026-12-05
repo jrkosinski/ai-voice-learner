@@ -1,0 +1,417 @@
+"""A voice's documents: its rules (layer 2) and its essence (layer 3), as Markdown a person edits.
+
+Each `## ` heading starts a section: a rule in `WritingStyle.md`, a claim in `Essence.md`. What
+comes before the first one is the preamble. A section may hold one fenced code block whose info
+string is `voice`: TOML with the system's data about it. Everything else is the person's.
+
+The text is the source of truth. A document keeps each section's text exactly as read, and writes
+back byte for byte. New data rewrites only its section's `voice` block, adding one at the end of
+the section if there was none and removing it when the data goes back to the default.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+HEADING = re.compile(r"##(?:[ \t](.*))?")
+FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+NUMBERED = re.compile(r"(\d+)\.(?:[ \t]+(.*))?", re.DOTALL)
+CLOSING_HASHES = re.compile(r"(?:^|[ \t]+)#+[ \t]*$")
+LINE = re.compile(r"[^\n]*\n|[^\n]+\Z")
+
+
+class VoiceFormatError(ValueError):
+    """A voice file that can't be read, and why."""
+
+
+def _check_text(value: str, what: str) -> None:
+    if not value:
+        raise ValueError(f"{what} must be text with a character in it")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as error:
+        raise ValueError(f"{what} isn't valid Unicode text: {error.reason}") from error
+
+
+@dataclass(frozen=True, slots=True)
+class Check:
+    """What plain code can test a draft for: words it mustn't use, patterns it mustn't match."""
+
+    words: tuple[str, ...] = ()
+    patterns: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse an empty check, an empty word, and a pattern that doesn't compile."""
+        if not self.words and not self.patterns:
+            raise ValueError("a check needs words, patterns or both")
+        for word in self.words:
+            _check_text(word, "words")
+        for pattern in self.patterns:
+            _check_text(pattern, "patterns")
+            try:
+                re.compile(pattern)
+            except re.error as error:
+                raise ValueError(f"pattern {pattern!r} doesn't compile: {error}") from error
+
+
+@dataclass(frozen=True, slots=True)
+class Evidence:
+    """How many pairs bore a rule out, and how many went against it."""
+
+    supporting: int = 0
+    against: int = 0
+
+    def __post_init__(self) -> None:
+        """Refuse a count that isn't a whole number, zero or more."""
+        for count in (self.supporting, self.against):
+            if type(count) is not int or count < 0:
+                raise ValueError("evidence counts must be whole numbers, zero or more")
+
+
+@dataclass(frozen=True, slots=True)
+class RuleData:
+    """The system's data about a rule: pinned by the person, a check, the evidence so far."""
+
+    pinned: bool = False
+    check: Check | None = None
+    evidence: Evidence = Evidence()
+
+    def __post_init__(self) -> None:
+        """Refuse values that couldn't be written and read back."""
+        if type(self.pinned) is not bool:
+            raise ValueError("pinned must be true or false")
+        if self.check is not None and not isinstance(self.check, Check):
+            raise ValueError("check must be a Check")
+        if not isinstance(self.evidence, Evidence):
+            raise ValueError("evidence must be an Evidence")
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimData:
+    """The system's data about a claim in the essence: pinned, and the rules it unifies."""
+
+    pinned: bool = False
+    unifies: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse values that couldn't be written and read back."""
+        if type(self.pinned) is not bool:
+            raise ValueError("pinned must be true or false")
+        for rule in self.unifies:
+            if not isinstance(rule, str):
+                raise ValueError("unifies must name rules")
+            _check_text(rule, "unifies")
+
+
+@dataclass(frozen=True)
+class Format[D]:
+    """How a document's sections read their data from a `voice` block, and write it back."""
+
+    read: Callable[[dict[str, Any], str], D]
+    write: Callable[[D, str], str]
+    default: D
+
+
+@dataclass(frozen=True)
+class Section[D]:
+    """One `## ` section: its text exactly as written, and what was read from it.
+
+    `block` is where the `voice` block sits in `text`, as character offsets from the start of its
+    opening fence line to the end of its closing one.
+    """
+
+    text: str
+    title: str
+    number: int | None
+    data: D
+    block: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True)
+class Document[D]:
+    """A voice document: the preamble and the sections, and the text it was read from."""
+
+    preamble: str
+    sections: tuple[Section[D], ...]
+    source: str
+    format: Format[D] = field(repr=False, compare=False)
+
+    def render(self) -> str:
+        """Write the document out: the text it was read from, with any new data in place."""
+        return self.preamble + "".join(section.text for section in self.sections)
+
+    def section(self, title: str) -> Section[D]:
+        """Return the section with this title."""
+        for section in self.sections:
+            if section.title == title:
+                return section
+        raise KeyError(title)
+
+    def with_data(self, title: str, data: D) -> Document[D]:
+        """Return the document with new data for one section, and every other byte unchanged."""
+        old = self.section(title)
+        if data == old.data:
+            return self
+        text = _with_block(old, data, self.format)
+        updated = replace(old, text=text, data=data, block=_find_block(text))
+        sections = tuple(updated if section is old else section for section in self.sections)
+        return replace(self, sections=sections)
+
+
+def _line_end(line: str, fallback: str) -> str:
+    """The line's own ending, or `fallback` for a last line that has none."""
+    if line.endswith("\r\n"):
+        return "\r\n"
+    return "\n" if line.endswith("\n") else fallback
+
+
+def _with_block[D](section: Section[D], data: D, fmt: Format[D]) -> str:
+    text = section.text
+    if section.block is not None:
+        start, end = section.block
+        if data == fmt.default:
+            return _without_block(text, start, end)
+        lines: list[str] = LINE.findall(text[start:end])
+        opening, closing = lines[0], lines[-1]
+        written = fmt.write(data, _line_end(opening, "\n"))
+        return text[:start] + opening + written + closing + text[end:]
+    if _scan(text).unclosed:
+        raise VoiceFormatError(
+            f"{section.title!r} ends inside an unclosed code block; "
+            "close it before data can be added"
+        )
+    lines = LINE.findall(text)
+    last = max((i for i, line in enumerate(lines) if line.strip()), default=0)
+    content, trailing = "".join(lines[: last + 1]), "".join(lines[last + 1 :])
+    nl = _line_end(content, "\r\n" if "\r\n" in text else "\n")
+    block = f"```voice{nl}{fmt.write(data, nl)}```"
+    if content.endswith("\n"):
+        return f"{content}{nl}{block}{nl}{trailing}"
+    return f"{content}{nl}{nl}{block}"
+
+
+def _without_block(text: str, start: int, end: int) -> str:
+    # The inverse of adding a block: take the blank line before it too, and for a block that ended
+    # the file with no final newline, the line ending before that.
+    before, after = text[:start], text[end:]
+    blank = re.search(r"\r?\n(\r?\n)\Z", before)
+    if blank:
+        before = before[: blank.start(1)]
+        if not after and not text[start:end].endswith("\n"):
+            before = before[: blank.start()]
+    return before + after
+
+
+def _find_block(text: str) -> tuple[int, int] | None:
+    # Only called on a section `with_data` just wrote, which holds one block at most.
+    blocks = _scan(text).blocks
+    return (blocks[0][0], blocks[0][1]) if blocks else None
+
+
+@dataclass(frozen=True, slots=True)
+class _Scan:
+    headings: list[tuple[int, str]]  # offset, raw title
+    blocks: list[tuple[int, int, str]]  # start, end, body
+    unclosed: bool  # an ordinary code block runs to the end of the text
+
+
+def _scan(text: str) -> _Scan:
+    """Find the top-level `## ` headings and `voice` blocks: offsets, titles, and block bodies.
+
+    A `voice` block's opening fence starts the line; an indented one, in a list or a quote, is
+    ordinary code. A byte order mark at the very start belongs to the preamble.
+    """
+    headings: list[tuple[int, str]] = []
+    blocks: list[tuple[int, int, str]] = []
+    fence: tuple[str, int, bool, int, int] | None = None  # char, length, is voice, start, body
+    offset = 0
+    for line in LINE.findall(text):
+        content = line.rstrip("\r\n")
+        mark = 1 if offset == 0 and content.startswith("\ufeff") else 0
+        content = content[mark:]
+        if fence is None:
+            opened = FENCE_OPEN.fullmatch(content)
+            heading = HEADING.fullmatch(content)
+            if opened and not (opened.group(1)[0] == "`" and "`" in opened.group(2)):
+                run = opened.group(1)
+                is_voice = opened.group(2).strip() == "voice" and content.startswith(run)
+                fence = (run[0], len(run), is_voice, offset + mark, offset + len(line))
+            elif heading:
+                headings.append((offset + mark, heading.group(1) or ""))
+        else:
+            char, length, is_voice, start, body = fence
+            if re.fullmatch(rf" {{0,3}}{re.escape(char)}{{{length},}}[ \t]*", content):
+                if is_voice:
+                    blocks.append((start, offset + len(line), text[body:offset]))
+                fence = None
+        offset += len(line)
+    if fence is not None and fence[2]:
+        raise VoiceFormatError("a voice block is never closed")
+    return _Scan(headings, blocks, unclosed=fence is not None)
+
+
+def _title(raw: str) -> tuple[int | None, str]:
+    text = CLOSING_HASHES.sub("", raw.strip()).strip()
+    numbered = NUMBERED.fullmatch(text)
+    number, title = (
+        (int(numbered.group(1)), (numbered.group(2) or "").strip()) if numbered else (None, text)
+    )
+    if not title:
+        raise VoiceFormatError("a section heading needs a title")
+    return number, title
+
+
+def parse_document[D](text: str, fmt: Format[D]) -> Document[D]:
+    """Read a voice document, refusing headings, blocks and data it can't make sense of."""
+    scan = _scan(text)
+    headings, blocks = scan.headings, scan.blocks
+    starts = [offset for offset, _ in headings]
+    preamble_end = starts[0] if starts else len(text)
+    if any(start < preamble_end for start, _, _ in blocks):
+        raise VoiceFormatError("a voice block belongs under a section, not in the preamble")
+    sections: list[Section[D]] = []
+    seen: set[str] = set()
+    for index, (start, raw) in enumerate(headings):
+        end = starts[index + 1] if index + 1 < len(starts) else len(text)
+        number, title = _title(raw)
+        if title in seen:
+            raise VoiceFormatError(f"two sections are titled {title!r}; titles have to differ")
+        seen.add(title)
+        mine = [block for block in blocks if start <= block[0] < end]
+        if len(mine) > 1:
+            raise VoiceFormatError(f"{title!r} has two voice blocks; a section holds one")
+        data, span = fmt.default, None
+        if mine:
+            block_start, block_end, body = mine[0]
+            try:
+                table = tomllib.loads(body)
+            except tomllib.TOMLDecodeError as error:
+                raise VoiceFormatError(
+                    f"{title!r}: the voice block isn't valid TOML: {error}"
+                ) from error
+            data, span = fmt.read(table, title), (block_start - start, block_end - start)
+        sections.append(Section(text[start:end], title, number, data, span))
+    return Document(text[:preamble_end], tuple(sections), text, fmt)
+
+
+# The data's TOML: read strictly, written in one fixed form.
+
+
+def _only(table: dict[str, Any], allowed: set[str], title: str, where: str = "") -> None:
+    unknown = sorted(set(table) - allowed)
+    if unknown:
+        raise VoiceFormatError(f"{title!r}: unknown key {unknown[0]!r}{where}")
+
+
+def _texts(value: object, title: str, name: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise VoiceFormatError(f"{title!r}: {name} must be a list of text")
+    return tuple(value)
+
+
+def _bool(table: dict[str, Any], key: str, title: str) -> bool:
+    value = table.get(key, False)
+    if type(value) is not bool:
+        raise VoiceFormatError(f"{title!r}: {key} must be true or false")
+    return value
+
+
+def _read_rule(table: dict[str, Any], title: str) -> RuleData:
+    _only(table, {"pinned", "check", "evidence"}, title)
+    check: Check | None = None
+    evidence = Evidence()
+    try:
+        if "check" in table:
+            raw = table["check"]
+            if not isinstance(raw, dict):
+                raise VoiceFormatError(f"{title!r}: check must be a table")
+            _only(raw, {"words", "patterns"}, title, " in the check")
+            check = Check(
+                words=_texts(raw.get("words", []), title, "words"),
+                patterns=_texts(raw.get("patterns", []), title, "patterns"),
+            )
+        if "evidence" in table:
+            raw = table["evidence"]
+            if not isinstance(raw, dict):
+                raise VoiceFormatError(f"{title!r}: evidence must be a table")
+            _only(raw, {"for", "against"}, title, " in the evidence")
+            evidence = Evidence(supporting=raw.get("for", 0), against=raw.get("against", 0))
+    except VoiceFormatError:
+        raise
+    except ValueError as error:
+        raise VoiceFormatError(f"{title!r}: {error}") from error
+    return RuleData(pinned=_bool(table, "pinned", title), check=check, evidence=evidence)
+
+
+def _read_claim(table: dict[str, Any], title: str) -> ClaimData:
+    _only(table, {"pinned", "unifies"}, title)
+    unifies = _texts(table.get("unifies", []), title, "unifies")
+    if any(not rule for rule in unifies):
+        raise VoiceFormatError(f"{title!r}: unifies must name rules")
+    return ClaimData(pinned=_bool(table, "pinned", title), unifies=unifies)
+
+
+def _string(value: str) -> str:
+    """A TOML basic string holding only printable ASCII, every other character escaped."""
+    out = ['"']
+    for char in value:
+        code = ord(char)
+        if char in '"\\':
+            out.append("\\" + char)
+        elif 0x20 <= code < 0x7F:
+            out.append(char)
+        elif code <= 0xFFFF:
+            out.append(f"\\u{code:04X}")
+        else:
+            out.append(f"\\U{code:08X}")
+    out.append('"')
+    return "".join(out)
+
+
+def _list(values: tuple[str, ...]) -> str:
+    return "[" + ", ".join(_string(value) for value in values) + "]"
+
+
+def _write_rule(data: RuleData, nl: str) -> str:
+    lines = []
+    if data.pinned:
+        lines.append("pinned = true")
+    if data.check is not None:
+        parts = []
+        if data.check.words:
+            parts.append(f"words = {_list(data.check.words)}")
+        if data.check.patterns:
+            parts.append(f"patterns = {_list(data.check.patterns)}")
+        lines.append("check = { " + ", ".join(parts) + " }")
+    if data.evidence != Evidence():
+        lines.append(
+            f"evidence = {{ for = {data.evidence.supporting}, against = {data.evidence.against} }}"
+        )
+    return "".join(line + nl for line in lines)
+
+
+def _write_claim(data: ClaimData, nl: str) -> str:
+    lines = []
+    if data.pinned:
+        lines.append("pinned = true")
+    if data.unifies:
+        lines.append(f"unifies = {_list(data.unifies)}")
+    return "".join(line + nl for line in lines)
+
+
+RULES = Format(read=_read_rule, write=_write_rule, default=RuleData())
+CLAIMS = Format(read=_read_claim, write=_write_claim, default=ClaimData())
+
+
+def parse_rules(text: str) -> Document[RuleData]:
+    """Read `WritingStyle.md`: the voice's rules."""
+    return parse_document(text, RULES)
+
+
+def parse_essence(text: str) -> Document[ClaimData]:
+    """Read `Essence.md`: the claims about what the voice is."""
+    return parse_document(text, CLAIMS)

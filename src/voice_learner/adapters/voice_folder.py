@@ -1,0 +1,123 @@
+"""A voice on disk: one folder holding its settings, documents and pairs."""
+
+from __future__ import annotations
+
+import os
+import stat
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+
+from voice_learner.adapters.pair_file import JsonlPairLog
+from voice_learner.core.documents import (
+    ClaimData,
+    Document,
+    RuleData,
+    VoiceFormatError,
+    parse_essence,
+    parse_rules,
+)
+from voice_learner.core.voice import Voice, parse_settings
+
+SETTINGS = "voice.toml"
+RULES = "WritingStyle.md"
+ESSENCE = "Essence.md"
+EXAMPLES = "EditPatterns.md"
+PAIRS = "pairs.jsonl"
+
+
+class VoiceFolder:
+    """A `VoiceStore` kept as a folder of files a person can read and edit.
+
+    Every file is optional: a missing one reads as empty, and the voice's name defaults to the
+    folder's. Files are read and written as bytes; line endings survive untouched.
+
+    Saving a document refuses if the file changed since the document was read: the person may have
+    edited it in the meantime, and their edit wins. It checks again just before the new file takes
+    the old one's place. It writes through a symlink to the file it points at, keeps the file's
+    permissions, and leaves a read-only file alone.
+    """
+
+    def __init__(self, path: Path) -> None:
+        """Keep the voice in the folder at `path`."""
+        self.path = path
+        self._pairs = JsonlPairLog(path / PAIRS)
+
+    @property
+    def pairs(self) -> JsonlPairLog:
+        """The voice's pairs, in `pairs.jsonl`."""
+        return self._pairs
+
+    def load(self) -> Voice:
+        """Read the voice, naming the file in any error."""
+        if not self.path.is_dir():
+            raise VoiceFormatError(f"no voice folder at {self.path}")
+        name = self.path.resolve().name or "voice"
+        return Voice(
+            settings=self._read(SETTINGS, lambda text: parse_settings(text, default_name=name)),
+            rules=self._read(RULES, parse_rules),
+            essence=self._read(ESSENCE, parse_essence),
+            examples=self._text(EXAMPLES),
+        )
+
+    def save_rules(self, rules: Document[RuleData]) -> Document[RuleData]:
+        """Write `WritingStyle.md`, and return the rules as saved for the next change."""
+        text = rules.render()
+        self._write(RULES, rules.source, text)
+        return parse_rules(text)
+
+    def save_essence(self, essence: Document[ClaimData]) -> Document[ClaimData]:
+        """Write `Essence.md`, and return the essence as saved for the next change."""
+        text = essence.render()
+        self._write(ESSENCE, essence.source, text)
+        return parse_essence(text)
+
+    def _text(self, name: str) -> str:
+        path = self.path / name
+        if not path.exists():
+            return ""
+        if not path.is_file():
+            raise VoiceFormatError(f"{name}: not a file")
+        try:
+            return path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise VoiceFormatError(f"{name}: not valid UTF-8") from error
+        except OSError as error:
+            raise VoiceFormatError(f"{name}: can't be read: {error.strerror}") from error
+
+    def _read[T](self, name: str, parse: Callable[[str], T]) -> T:
+        text = self._text(name)
+        try:
+            return parse(text)
+        except VoiceFormatError as error:
+            raise VoiceFormatError(f"{name}: {error}") from error
+
+    def _check_unchanged(self, name: str, source: str) -> None:
+        if self._text(name) != source:
+            raise VoiceFormatError(f"{name} changed since it was read; load the voice again first")
+
+    def _write(self, name: str, source: str, text: str) -> None:
+        self._check_unchanged(name, source)
+        if text == source:
+            return
+        target = (self.path / name).resolve()
+        if not target.exists():
+            with target.open("xb") as file:
+                file.write(text.encode("utf-8"))
+            return
+        if not os.access(target, os.W_OK):
+            raise VoiceFormatError(f"{name} is read-only; the system leaves it alone")
+        mode = stat.S_IMODE(target.stat().st_mode)
+        handle, temporary_name = tempfile.mkstemp(
+            dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"
+        )
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(handle, "wb") as file:
+                file.write(text.encode("utf-8"))
+            temporary.chmod(mode)
+            self._check_unchanged(name, source)
+            temporary.replace(target)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
