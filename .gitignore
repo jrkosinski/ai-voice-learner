@@ -17,6 +17,7 @@ wheels/
 .coverage.*
 coverage.xml
 htmlcov/
+.hypothesis/
 
 # Secrets
 .env

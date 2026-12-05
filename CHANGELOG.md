@@ -12,6 +12,8 @@ its GitHub release notes.
 - Dependabot: weekly grouped updates for the Python packages, the GitHub Actions and the pre-commit
   hooks, each release a week old first
 - A secret scan: gitleaks on staged changes at commit time, and on the whole history in CI
+- The pair, one correction kept as a before and an after with its channel, time, context and
+  reason, and `pairs.jsonl`, the file a voice keeps its pairs in
 
 ## [0.0.1] - 2026-12-05
 

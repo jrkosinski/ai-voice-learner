@@ -4,6 +4,16 @@ What's open, newest first, dated.
 
 ## 2026-12-05
 
+- **Two writers to one `pairs.jsonl` at once aren't handled.** Each append is one write in append
+  mode, and the duplicate check reads the file first; two processes appending together could both
+  write the same pair, or interleave. Nothing writes pairs from two places yet
+- **A pair's id is 16 hex characters**, the first 64 bits of a SHA-256 of its content. A collision
+  would drop a pair as a duplicate; at one writer's scale the odds are negligible, unchecked beyond
+  that
+- **What goes in a pair's context is open.** It maps names to text, and nothing uses it yet. The
+  names (document, audience, medium, etc...) settle when the adapters that record pairs and the
+  learner that scopes patterns are built
+
 - **Dependabot's pre-commit updater hasn't changed anything yet.** Its first run after the merge
   passed for uv, the actions and the hooks, with nothing to update. How it handles the `# frozen:`
   comments beside the pinned commits shows on its first hook bump
