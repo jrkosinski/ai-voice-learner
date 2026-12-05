@@ -1,0 +1,36 @@
+"""The voice store port: where a voice's files are read from and written to."""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+from voice_learner.core.documents import ClaimData, Document, RuleData
+from voice_learner.core.voice import Voice
+from voice_learner.ports.pairs import PairLog
+
+
+class VoiceStore(Protocol):
+    """One voice's files: loaded whole, saved a document at a time, its pairs appended."""
+
+    @property
+    def pairs(self) -> PairLog:
+        """The voice's pairs, layer 1."""
+        ...
+
+    def load(self) -> Voice:
+        """Read the voice: settings, rules, essence and illustrative pairs."""
+        ...
+
+    def save_rules(self, rules: Document[RuleData]) -> Document[RuleData]:
+        """Write the rules back, refusing if the file changed since they were read.
+
+        Returns the rules as saved; the next change starts from them.
+        """
+        ...
+
+    def save_essence(self, essence: Document[ClaimData]) -> Document[ClaimData]:
+        """Write the essence back, refusing if the file changed since it was read.
+
+        Returns the essence as saved; the next change starts from it.
+        """
+        ...

@@ -1,0 +1,251 @@
+"""A voice on disk: a folder of its documents, its settings and its pairs."""
+
+import stat
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from voice_learner.adapters.pair_file import JsonlPairLog
+from voice_learner.adapters.voice_folder import VoiceFolder
+from voice_learner.core.documents import RuleData, VoiceFormatError, parse_rules
+from voice_learner.core.pairs import Channel, Pair
+from voice_learner.core.voice import Settings, parse_settings
+from voice_learner.ports.voices import VoiceStore
+
+RULES = "# Writing Style\n\n## Fewer Words\n\nSay the thing.\r\n\n## Banned Words\n\nA list.\n"
+
+
+def make_voice(root: Path, **files: str) -> Path:
+    folder = root / "default"
+    folder.mkdir()
+    for name, text in files.items():
+        (folder / name).write_bytes(text.encode())
+    return folder
+
+
+# Settings.
+
+
+def test_settings_have_defaults() -> None:
+    assert parse_settings("", default_name="default") == Settings(name="default", graduate_after=3)
+
+
+def test_settings_are_read() -> None:
+    text = 'name = "Board"\n\n[learning]\ngraduate_after = 2\n'
+    assert parse_settings(text, default_name="x") == Settings(name="Board", graduate_after=2)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("name = ", "TOML"),
+        ("colour = 'red'", "colour"),
+        ("[learning]\nspeed = 2", "speed"),
+        ("name = 3", "name"),
+        ("name = ''", "name"),
+        ("[learning]\ngraduate_after = 0", "graduate_after"),
+        ("[learning]\ngraduate_after = true", "graduate_after"),
+        ("learning = 2", "learning"),
+    ],
+)
+def test_bad_settings_are_refused(text: str, message: str) -> None:
+    with pytest.raises(VoiceFormatError, match=message):
+        parse_settings(text, default_name="default")
+
+
+# Loading.
+
+
+def test_it_is_a_voice_store(tmp_path: Path) -> None:
+    store: VoiceStore = VoiceFolder(make_voice(tmp_path))
+    assert store.load().rules.sections == ()
+
+
+def test_an_empty_folder_is_a_voice_with_nothing_learned(tmp_path: Path) -> None:
+    voice = VoiceFolder(make_voice(tmp_path)).load()
+    assert voice.settings == Settings(name="default", graduate_after=3)
+    assert voice.rules.render() == ""
+    assert voice.essence.render() == ""
+    assert voice.examples == ""
+
+
+def test_a_missing_folder_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(VoiceFormatError, match="no voice folder"):
+        VoiceFolder(tmp_path / "missing").load()
+
+
+def test_a_voice_loads_every_file(tmp_path: Path) -> None:
+    folder = make_voice(
+        tmp_path,
+        **{
+            "voice.toml": 'name = "Mine"\n',
+            "WritingStyle.md": RULES,
+            "Essence.md": "## Plain\n\nBlunt.\n",
+            "EditPatterns.md": "# Pairs\n",
+        },
+    )
+    voice = VoiceFolder(folder).load()
+    assert voice.settings.name == "Mine"
+    assert [section.title for section in voice.rules.sections] == ["Fewer Words", "Banned Words"]
+    assert [section.title for section in voice.essence.sections] == ["Plain"]
+    assert voice.examples == "# Pairs\n"
+
+
+def test_an_error_names_the_file(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path, **{"WritingStyle.md": "## Same\n\n## Same\n"})
+    with pytest.raises(VoiceFormatError, match=r"WritingStyle\.md"):
+        VoiceFolder(folder).load()
+
+
+def test_a_file_that_isnt_utf8_is_refused_by_name(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    (folder / "Essence.md").write_bytes(b"## Caf\xe9\n")
+    with pytest.raises(VoiceFormatError, match=r"Essence\.md.*UTF-8"):
+        VoiceFolder(folder).load()
+
+
+def test_the_pairs_are_the_folders_pairs_jsonl(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    store = VoiceFolder(folder)
+    pair = Pair(
+        before="a",
+        after="b",
+        channel=Channel.FILE_EDIT,
+        recorded_at=datetime(2026, 12, 5, tzinfo=UTC),
+    )
+    store.pairs.append([pair])
+    assert JsonlPairLog(folder / "pairs.jsonl").read() == [pair]
+
+
+# Saving.
+
+
+def test_saving_changes_only_the_rules_block_and_keeps_every_other_byte(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
+    store = VoiceFolder(folder)
+    rules = store.load().rules
+    store.save_rules(rules.with_data("Banned Words", RuleData(pinned=True)))
+    saved = (folder / "WritingStyle.md").read_bytes().decode()
+    assert saved == RULES + "\n```voice\npinned = true\n```\n"
+    assert "Say the thing.\r\n" in saved
+
+
+def test_saving_an_unchanged_document_doesnt_touch_the_file(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
+    store = VoiceFolder(folder)
+    before = (folder / "WritingStyle.md").stat().st_mtime_ns
+    store.save_rules(store.load().rules)
+    assert (folder / "WritingStyle.md").stat().st_mtime_ns == before
+
+
+def test_saving_over_an_edit_made_since_loading_is_refused(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
+    store = VoiceFolder(folder)
+    rules = store.load().rules
+    (folder / "WritingStyle.md").write_text(RULES + "\n## A Rule Added by Hand\n", encoding="utf-8")
+    with pytest.raises(VoiceFormatError, match="changed since"):
+        store.save_rules(rules.with_data("Fewer Words", RuleData(pinned=True)))
+    assert "Added by Hand" in (folder / "WritingStyle.md").read_text(encoding="utf-8")
+
+
+def test_the_essence_saves_the_same_way(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    store = VoiceFolder(folder)
+    essence = store.load().essence
+    store.save_essence(essence)
+    assert not (folder / "Essence.md").exists()
+
+
+def test_saving_returns_the_document_as_saved_and_saves_chain(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
+    store = VoiceFolder(folder)
+    saved = store.save_rules(store.load().rules.with_data("Fewer Words", RuleData(pinned=True)))
+    assert saved.source == (folder / "WritingStyle.md").read_bytes().decode()
+    store.save_rules(saved.with_data("Banned Words", RuleData(pinned=True)))
+    rules = store.load().rules
+    assert rules.section("Fewer Words").data == RuleData(pinned=True)
+    assert rules.section("Banned Words").data == RuleData(pinned=True)
+
+
+def test_saving_writes_through_a_symlink_and_keeps_the_files_mode(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    real = tmp_path / "real.md"
+    real.write_text(RULES, encoding="utf-8")
+    real.chmod(0o640)
+    (folder / "WritingStyle.md").symlink_to(real)
+    store = VoiceFolder(folder)
+    store.save_rules(store.load().rules.with_data("Fewer Words", RuleData(pinned=True)))
+    assert (folder / "WritingStyle.md").is_symlink()
+    assert "pinned = true" in real.read_text(encoding="utf-8")
+    assert stat.S_IMODE(real.stat().st_mode) == 0o640
+    assert not list(tmp_path.glob("**/.*tmp*"))
+
+
+def test_a_read_only_file_is_left_alone(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
+    (folder / "WritingStyle.md").chmod(0o444)
+    store = VoiceFolder(folder)
+    try:
+        with pytest.raises(VoiceFormatError, match="read-only"):
+            store.save_rules(store.load().rules.with_data("Fewer Words", RuleData(pinned=True)))
+        assert (folder / "WritingStyle.md").read_bytes().decode() == RULES
+    finally:
+        (folder / "WritingStyle.md").chmod(0o644)
+
+
+def test_a_folder_given_as_dot_is_named_for_where_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = make_voice(tmp_path)
+    monkeypatch.chdir(folder)
+    assert VoiceFolder(Path()).load().settings.name == "default"
+
+
+def test_a_folder_in_a_files_place_is_refused_by_name(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    (folder / "Essence.md").mkdir()
+    with pytest.raises(VoiceFormatError, match=r"Essence\.md"):
+        VoiceFolder(folder).load()
+
+
+def test_a_file_that_cant_be_read_is_refused_by_name(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
+    (folder / "WritingStyle.md").chmod(0o000)
+    try:
+        with pytest.raises(VoiceFormatError, match=r"WritingStyle\.md: can't be read"):
+            VoiceFolder(folder).load()
+    finally:
+        (folder / "WritingStyle.md").chmod(0o644)
+
+
+def test_a_document_for_a_file_that_doesnt_exist_yet_creates_it(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    new = replace(parse_rules("## A\n\nSay it.\n"), source="")
+    saved = VoiceFolder(folder).save_rules(new)
+    assert (folder / "WritingStyle.md").read_text(encoding="utf-8") == "## A\n\nSay it.\n"
+    assert saved.source == "## A\n\nSay it.\n"
+
+
+def test_an_edit_in_the_last_moment_before_saving_wins_and_leaves_no_file_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
+    store = VoiceFolder(folder)
+    rules = store.load().rules.with_data("Fewer Words", RuleData(pinned=True))
+    checks = 0
+    original = VoiceFolder._check_unchanged
+
+    def edit_before_the_second_check(self: VoiceFolder, name: str, source: str) -> None:
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            (folder / name).write_text(RULES + "\n## Added by Hand\n", encoding="utf-8")
+        original(self, name, source)
+
+    monkeypatch.setattr(VoiceFolder, "_check_unchanged", edit_before_the_second_check)
+    with pytest.raises(VoiceFormatError, match="changed since"):
+        store.save_rules(rules)
+    assert "Added by Hand" in (folder / "WritingStyle.md").read_text(encoding="utf-8")
+    assert [path.name for path in folder.iterdir()] == ["WritingStyle.md"]

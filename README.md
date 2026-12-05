@@ -9,9 +9,9 @@ turns the patterns that hold up into rules the next draft follows.
 
 ## Status
 
-Nothing works end to end yet. Built so far: the tooling, CI and the release pipeline, and the pair,
-the record of one correction that everything else learns from. The learner comes in pull requests
-from here.
+Nothing works end to end yet. Built so far: the tooling, CI and the release pipeline; the pair, the
+record of one correction that everything else learns from; and the voice folder the learner reads
+and writes. The learner comes in pull requests from here.
 
 ## Pairs
 
@@ -38,6 +38,26 @@ The package is split to keep the logic testable without a model, a disk or a net
 `tests/test_architecture.py` enforces the split by reading the source. The core and the ports may
 import each other and a short list of standard library modules that do no I/O, and may not call the
 builtins that do. `docs/decisions/` records why.
+
+## Voices
+
+A voice is a folder of files a person can read and edit:
+
+- `WritingStyle.md`: the rules (layer 2), one `## ` section each
+- `Essence.md`: the claims about what the voice is (layer 3), in the same form
+- `EditPatterns.md`: a few before and after pairs that show how the rules sound
+- `pairs.jsonl`: every pair (layer 1)
+- `voice.toml`: settings
+
+Every file is optional. The Markdown files are the source of truth, and the system writes into
+them in one place only: a fenced `voice` block under a section, holding TOML with its data about
+that rule or claim (pinned, a check plain code can run, the evidence for and against). Saving
+rewrites that block and leaves every other byte alone, and it refuses if the file changed since it
+was read; an edit a person made in the meantime wins. A read-only file is left alone.
+`docs/decisions/0006` says why.
+
+`examples/voices/default/` is my own default voice, the rules learned from my edits, with the
+examples that came from work rewritten.
 
 ## Development
 
