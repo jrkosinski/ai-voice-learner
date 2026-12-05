@@ -9,8 +9,21 @@ turns the patterns that hold up into rules the next draft follows.
 
 ## Status
 
-Nothing works yet. This is the skeleton: the package layout, the tooling and CI. The learner comes
-in pull requests from here.
+Nothing works end to end yet. Built so far: the tooling, CI and the release pipeline, and the pair,
+the record of one correction that everything else learns from. The learner comes in pull requests
+from here.
+
+## Pairs
+
+A pair is one correction: the text before, the text after, the channel it came through (a file
+edit, a before and after, and later an instruction, a pick or a kept regenerate), when it was
+recorded, the context it was made in, and the reason if one was given, in words, tags or both. Its
+id is a hash of the correction, everything but the time: the same edit seen twice is one pair.
+
+A voice keeps its pairs in `pairs.jsonl`, one JSON object a line, appended and never rewritten.
+Each line has a format version, and reading one is strict: an unknown field, a newer version, or a
+pair whose text no longer matches its id is refused, with the line's number. A write cut short is
+skipped when reading and removed by the next append. `docs/decisions/0005` says why.
 
 ## Layout
 

@@ -44,8 +44,9 @@ holds the rule below as well.
 
 ## Tools and Their Versions
 
-The Python tools are pinned in `uv.lock`. One that everyone runs is a dev dependency
-(`uv add --dev <tool>`). One that a single job or hook needs gets its own group
+The Python tools are pinned in `uv.lock`, each at a release at least a week old when it's added,
+as Dependabot waits a week before proposing one (decision 0004). One that everyone runs is a dev
+dependency (`uv add --dev <tool>`). One that a single job or hook needs gets its own group
 (`uv add --group <group> <tool>`), and its hook runs it with
 `uv run --frozen --isolated --only-group <group> <tool>`, as the `workflows` hooks do.
 
