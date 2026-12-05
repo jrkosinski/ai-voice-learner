@@ -19,12 +19,16 @@ GRADUATE_AFTER = 3
 class Settings:
     """A voice's settings, from `voice.toml`.
 
-    `graduate_after` is how many pairs showing one pattern make it a candidate rule. Switches for
-    the learning mechanisms join as each mechanism is built.
+    `graduate_after` is how many pairs showing one pattern make it a candidate rule. `model` and
+    `effort` choose the model that drafts in this voice and how hard it thinks; left out, the model
+    adapter's defaults apply. Which models and efforts exist is the adapter's to check. Switches for
+    the learning mechanisms join as each one is built.
     """
 
     name: str
     graduate_after: int = GRADUATE_AFTER
+    model: str | None = None
+    effort: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,25 +41,42 @@ class Voice:
     examples: str
 
 
+def _table(table: dict[str, Any], key: str, allowed: set[str]) -> dict[str, Any]:
+    value = table.get(key, {})
+    if not isinstance(value, dict):
+        raise VoiceFormatError(f"{key} must be a table of settings")
+    unknown = sorted(set(value) - allowed)
+    if unknown:
+        raise VoiceFormatError(f"unknown setting {unknown[0]!r} in {key}")
+    return value
+
+
 def parse_settings(text: str, *, default_name: str) -> Settings:
     """Read `voice.toml`, refusing a key or a value it doesn't know."""
     try:
         table: dict[str, Any] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise VoiceFormatError(f"not valid TOML: {error}") from error
-    unknown = sorted(set(table) - {"name", "learning"})
+    unknown = sorted(set(table) - {"name", "learning", "model"})
     if unknown:
         raise VoiceFormatError(f"unknown setting {unknown[0]!r}")
     name = table.get("name", default_name)
     if not isinstance(name, str) or not name.strip():
         raise VoiceFormatError("name must be text with a character in it")
-    learning = table.get("learning", {})
-    if not isinstance(learning, dict):
-        raise VoiceFormatError("learning must be a table of settings")
-    unknown = sorted(set(learning) - {"graduate_after"})
-    if unknown:
-        raise VoiceFormatError(f"unknown setting {unknown[0]!r} in learning")
+    learning = _table(table, "learning", {"graduate_after"})
     graduate_after = learning.get("graduate_after", GRADUATE_AFTER)
     if type(graduate_after) is not int or graduate_after < 1:
         raise VoiceFormatError("graduate_after must be a whole number, 1 or more")
-    return Settings(name=name, graduate_after=graduate_after)
+    model = _table(table, "model", {"name", "effort"})
+    model_name = _word(model.get("name"), "the model's name")
+    effort = _word(model.get("effort"), "effort")
+    return Settings(name=name, graduate_after=graduate_after, model=model_name, effort=effort)
+
+
+def _word(value: object, what: str) -> str | None:
+    """A setting that's one piece of text: not empty, and no spaces around it to hide a typo."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise VoiceFormatError(f"{what} must be text with no spaces around it")
+    return value

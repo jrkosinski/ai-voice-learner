@@ -10,8 +10,8 @@ turns the patterns that hold up into rules the next draft follows.
 ## Status
 
 Nothing works end to end yet. Built so far: the tooling, CI and the release pipeline; the pair, the
-record of one correction that everything else learns from; and the voice folder the learner reads
-and writes. The learner comes in pull requests from here.
+record of one correction that everything else learns from; the voice folder the learner reads and
+writes; and the model it drafts with. The learner comes in pull requests from here.
 
 ## Pairs
 
@@ -58,6 +58,20 @@ was read; an edit a person made in the meantime wins. A read-only file is left a
 
 `examples/voices/default/` is my own default voice, the rules learned from my edits, with the
 examples that came from work rewritten.
+
+## The Model
+
+The core asks a model for text through one port: a system prompt, which holds the voice's rules,
+and a prompt; back comes the text, the tokens it used, and which model answered. A refusal, an
+answer cut off, a model that can't be reached and a request the API won't take each have an error
+of their own, and none of the SDK's leaks through.
+
+The adapter is Claude, through Anthropic's SDK: Claude Opus 5.5 at medium effort unless a voice's
+`voice.toml` says otherwise, under `[model]` with `name` and `effort`; effort levels depend on the
+model, and a voice naming another model sends none unless it sets one. The voice's rules are cached
+across calls. If Claude declines, the API runs the request again on a fallback model before giving
+up. Credentials come from `ANTHROPIC_API_KEY` or an `ant auth login` profile. `docs/decisions/0007`
+says why.
 
 ## Development
 
