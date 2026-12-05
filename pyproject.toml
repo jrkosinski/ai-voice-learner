@@ -24,7 +24,7 @@ requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv]
-required-version = ">=0.13.10,<0.14"
+required-version = ">=0.13,<0.14"
 
 [tool.uv.build-backend]
 module-name = "voice_learner"
@@ -103,5 +103,6 @@ release = [
 ]
 workflows = [
     "actionlint-py>=1.7.12.25",
+    "check-jsonschema>=0.40.0",
     "shellcheck-py>=0.11.0.1",
 ]

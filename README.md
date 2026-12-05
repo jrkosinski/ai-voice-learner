@@ -38,11 +38,16 @@ uv run pytest                      # tests, with network access blocked
 uv run mypy                        # types, strict
 uv run ruff check                  # lint
 uv run ruff format                 # formatting
-uv run pre-commit run --all-files  # every hook: lint, formatting, types and file checks
+uv run pre-commit run --all-files  # lint, formatting, types, file checks, staged secrets
+uv run pre-commit run gitleaks-history --hook-stage manual  # secrets in every commit
 ```
 
-CI runs the hooks, builds the wheel and runs the tests on every pull request, across the supported
-Python versions.
+The secret scan is gitleaks, which pre-commit builds the first time it runs, with a Go toolchain it
+downloads for the purpose.
+
+CI runs the hooks, scans every commit in the history for secrets, builds the wheel and runs the
+tests on every pull request, across the supported Python versions. Dependabot proposes dependency
+updates weekly, and security fixes as soon as they're published. `docs/decisions/0004` says how.
 
 ## Releasing
 
