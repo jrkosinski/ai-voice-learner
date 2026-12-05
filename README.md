@@ -49,6 +49,8 @@ CI runs the hooks, scans every commit in the history for secrets, builds the whe
 tests on every pull request, across the supported Python versions. Dependabot proposes dependency
 updates weekly, and security fixes as soon as they're published. `docs/decisions/0004` says how.
 
+`CONTRIBUTING.md` says how a change gets in, and which rules the checks hold it to.
+
 ## Releasing
 
 1. In a pull request, run `uv version X.Y.Z`, which sets the version in both `pyproject.toml` and

@@ -35,9 +35,11 @@ Secrets are checked in three places:
   version pinned in `.pre-commit-config.yaml`, whatever Go is installed
 - gitleaks comes from its own hook repo, pinned to a commit. It isn't on PyPI, which makes it the
   second exception to decision 0002, after pre-commit's own file checks
-- A secret that's found has to be revoked, not just removed: anyone who saw the commit has it.
-  Once it's revoked, its fingerprint (gitleaks prints one per finding) goes in `.gitleaksignore`,
-  and the scan passes again without rewriting history. A new gitleaks rule that matches an old
-  commit is handled the same way
+- A secret found in the history has to be revoked, not just removed: anyone who saw the commit has
+  it. Once it's revoked, the fingerprint the history scan printed for it, which names the commit,
+  goes in `.gitleaksignore`, and the scan passes again without rewriting history. A new gitleaks
+  rule that matches an old commit is handled the same way. A key caught at commit time never
+  reached the history and gets no entry: its fingerprint names no commit, and as an ignore entry it
+  would skip every later match at that file and line
 - Dependabot's uv has to fall inside `required-version` in `pyproject.toml`, or the uv updates stop
   opening; the bound covers a whole uv release line for that reason

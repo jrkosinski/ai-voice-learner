@@ -9,8 +9,8 @@ its GitHub release notes.
 
 ### Added
 
-- Dependabot: weekly grouped updates for the Python packages and the GitHub Actions, each release a
-  week old first
+- Dependabot: weekly grouped updates for the Python packages, the GitHub Actions and the pre-commit
+  hooks, each release a week old first
 - A secret scan: gitleaks on staged changes at commit time, and on the whole history in CI
 
 ## [0.0.1] - 2026-12-05
