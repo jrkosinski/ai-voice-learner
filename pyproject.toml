@@ -7,7 +7,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "John R. Kosinski" }]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "anthropic>=2.14.0,<3",
+]
 classifiers = [
     "Development Status :: 1 - Planning",
     "Intended Audience :: Developers",
@@ -65,11 +67,11 @@ convention = "google"
 strict = true
 warn_unreachable = true
 files = ["src", "tests", "scripts"]
-mypy_path = "scripts"
+mypy_path = "scripts:tests"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["scripts"]
+pythonpath = ["scripts", "tests"]
 addopts = [
     "-ra",
     "--import-mode=importlib",

@@ -37,6 +37,17 @@ def test_settings_are_read() -> None:
     assert parse_settings(text, default_name="x") == Settings(name="Board", graduate_after=2)
 
 
+def test_the_model_and_its_effort_are_read() -> None:
+    text = '[model]\nname = "claude-sonnet-5-5"\neffort = "high"\n'
+    settings = parse_settings(text, default_name="x")
+    assert (settings.model, settings.effort) == ("claude-sonnet-5-5", "high")
+
+
+def test_a_voice_that_names_no_model_leaves_it_to_the_adapter() -> None:
+    settings = parse_settings("", default_name="x")
+    assert (settings.model, settings.effort) == (None, None)
+
+
 @pytest.mark.parametrize(
     ("text", "message"),
     [
@@ -48,6 +59,14 @@ def test_settings_are_read() -> None:
         ("[learning]\ngraduate_after = 0", "graduate_after"),
         ("[learning]\ngraduate_after = true", "graduate_after"),
         ("learning = 2", "learning"),
+        ("model = 'claude'", "model"),
+        ("[model]\nname = 3", "name"),
+        ("[model]\nname = ''", "name"),
+        ("[model]\neffort = ''", "effort"),
+        ("[model]\neffort = 3", "effort"),
+        ("[model]\nname = ' claude-opus-5-5'", "name"),
+        ("[model]\nname = 'claude-opus-5-5 '", "name"),
+        ("[model]\ntemperature = 0.2", "temperature"),
     ],
 )
 def test_bad_settings_are_refused(text: str, message: str) -> None:

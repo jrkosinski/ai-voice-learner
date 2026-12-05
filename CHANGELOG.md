@@ -17,6 +17,9 @@ its GitHub release notes.
 - The voice folder: rules and essence as Markdown sections with a `voice` block of data each,
   settings in `voice.toml`, read and written without changing a byte the system didn't own
 - An example voice: the owner's default voice's rules
+- The model: a port the core drafts through, and a Claude adapter (Claude Opus 5.5 at medium effort
+  by default, the rules cached, refusals retried on a fallback model), chosen per voice in
+  `voice.toml`
 
 ## [0.0.1] - 2026-12-05
 

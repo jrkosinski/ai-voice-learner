@@ -4,6 +4,20 @@ What's open, newest first, dated.
 
 ## 2026-12-05
 
+- **The Claude adapter hasn't called Claude.** It's tested against recorded responses through a
+  mock transport, which runs the SDK's own request building and response parsing, but no request
+  has reached the API: whether the cache is hit, how a fallback answer looks, and what the calls
+  cost are unseen until the first live run
+- **Missing credentials are checked on the client before a call:** no API key, no auth token, no
+  credentials object. A way of signing in that the SDK only resolves when sending would get past
+  that check, and its failure would be reported as whatever the SDK raises then
+- **A fallback too busy to run is recognized as the docs describe it:** a refusal with a
+  `recommended_model` and no fallback attempt in the usage. It hasn't been seen
+- **The rules are cached only past the model's minimum.** A voice with only a few short rules is
+  below the size the API caches, and pays full price for them on every call
+- **Refusal fallbacks are a beta.** The adapter sends the beta header and `fallbacks: "default"`; if
+  the beta changes or ends, requests may be refused until the adapter follows
+
 - **Only `## ` headings start a section.** A heading written underlined (`Title` then `---`), or
   indented, is read as text in the section before it. A `voice` block counts only with its fence
   at the start of a line; one indented, in a list or a quote, is ordinary code. Nothing in the

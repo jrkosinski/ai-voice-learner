@@ -44,11 +44,12 @@ holds the rule below as well.
 
 ## Tools and Their Versions
 
-The Python tools are pinned in `uv.lock`, each at a release at least a week old when it's added,
-as Dependabot waits a week before proposing one (decision 0004). One that everyone runs is a dev
-dependency (`uv add --dev <tool>`). One that a single job or hook needs gets its own group
-(`uv add --group <group> <tool>`), and its hook runs it with
-`uv run --frozen --isolated --only-group <group> <tool>`, as the `workflows` hooks do.
+The Python tools are pinned in `uv.lock`, each at a release at least a week old when it's added, and
+so is every package it brings in, as Dependabot waits a week before proposing one (decision 0004).
+`uv lock --upgrade-package <package>==<version>` moves one that came in too new. One that everyone
+runs is a dev dependency (`uv add --dev <tool>`). One that a single job or hook needs gets its own
+group (`uv add --group <group> <tool>`), and its hook runs it with `uv run --frozen --isolated
+--only-group <group> <tool>`, as the `workflows` hooks do.
 
 The rest are pinned where they're used: the hook repos to commits in `.pre-commit-config.yaml`,
 gitleaks's Go version in `language_version` beside it, uv by `required-version` in
