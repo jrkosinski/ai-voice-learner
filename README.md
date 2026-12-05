@@ -1,0 +1,49 @@
+# AI Voice Learner
+
+Learns a writer's voice from the edits they make to machine drafts, then drafts in it.
+
+A style prompt built from writing samples shows a model what a writer kept. An edit also shows what
+they threw away: each time a person changes what the model wrote, the before and after mark where
+the model's instinct was wrong. Voice Learner keeps those pairs, finds the patterns in them, and
+turns the patterns that hold up into rules the next draft follows.
+
+## Status
+
+Nothing works yet. This is the skeleton: the package layout, the tooling and CI. The learner comes
+in pull requests from here.
+
+## Layout
+
+The package is split to keep the logic testable without a model, a disk or a network:
+
+- `voice_learner.core`: the logic, pure. Pairs in, the voice's layers out
+- `voice_learner.ports`: what the core needs from the outside (the model, the voice store, the
+  clock, etc...), declared as protocols
+- `voice_learner.adapters`: the only code that touches files, the network or a model. It implements
+  the ports, and turns each way of interacting into pairs
+
+`tests/test_architecture.py` enforces the split by reading the source. The core and the ports may
+import each other and a short list of standard library modules that do no I/O, and may not call the
+builtins that do. `docs/decisions/` records why.
+
+## Development
+
+Needs [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv sync
+uv run pre-commit install
+
+uv run pytest                      # tests, with network access blocked
+uv run mypy                        # types, strict
+uv run ruff check                  # lint
+uv run ruff format                 # formatting
+uv run pre-commit run --all-files  # every hook: lint, formatting, types and file checks
+```
+
+CI runs the hooks, builds the wheel and runs the tests on every pull request, across the supported
+Python versions.
+
+## License
+
+MIT
