@@ -7,6 +7,12 @@ its GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+
+- Dependabot: weekly grouped updates for the Python packages and the GitHub Actions, each release a
+  week old first
+- A secret scan: gitleaks on staged changes at commit time, and on the whole history in CI
+
 ## [0.0.1] - 2026-12-05
 
 The first release, to prove the release pipeline. Nothing works yet.

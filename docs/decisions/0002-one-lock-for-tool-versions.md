@@ -6,12 +6,15 @@ Decided 2026-12-05.
 
 Every tool the project runs is pinned in `uv.lock`. The ones used everywhere (ruff, mypy, pytest,
 pre-commit) are dev dependencies. A tool one job needs gets its own dependency group, installed
-only where it's used: `release` for twine, `workflows` for actionlint and the shellcheck it calls.
-The dev environment stays small, and a test job never installs a tool it doesn't run.
+only where it's used: `release` for twine, `workflows` for actionlint, the shellcheck it calls and
+check-jsonschema for `dependabot.yml`. The dev environment stays small, and a test job never
+installs a tool it doesn't run.
 
 The pre-commit hooks for these tools are local hooks that call `uv run --frozen`, with `--isolated`
-for a tool in its own group; a hook runs the same version as CI and as a developer's shell. Only the
-generic file checks come from pre-commit's own repository, pinned to a commit.
+for a tool in its own group; a hook runs the same version as CI and as a developer's shell. Two
+repositories supply hooks of their own instead, pinned to commits: pre-commit's, with the generic
+file checks, and gitleaks's, since gitleaks isn't on PyPI (decision 0004). Dependabot updates both
+pins.
 
 uv itself can't be in its own lock. `required-version` in `pyproject.toml` bounds it to the release
 line the build backend comes from, and CI's setup step reads it from there.

@@ -18,12 +18,14 @@ concurrency:
 
 jobs:
   checks:
-    name: Lint, format, types and build
+    name: Lint, format, types, secrets and build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          # The whole history, for the secret scan.
+          fetch-depth: 0
       # uv's version comes from required-version in pyproject.toml.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
@@ -36,6 +38,10 @@ jobs:
           key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
       - name: Every pre-commit hook on every file
         run: uv run --frozen pre-commit run --all-files --show-diff-on-failure
+      # Runs whatever happened to the hooks: a formatting slip mustn't hide a leaked key.
+      - name: No secrets in any commit
+        if: ${{ !cancelled() }}
+        run: uv run --frozen pre-commit run gitleaks-history --hook-stage manual
       - name: The wheel builds and ships its type information
         run: |
           uv build --wheel --out-dir dist
