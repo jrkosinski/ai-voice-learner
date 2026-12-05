@@ -25,9 +25,16 @@ def loads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[tuple[Any, ...], dict[s
         calls.append((args, kwargs))
         return [{"article": "x"}]
 
+    def hf_hub_download(**kwargs: Any) -> str:
+        calls.append((("download",), kwargs))
+        return "/cache/train.jsonl"
+
     module = types.ModuleType("datasets")
     module.load_dataset = load_dataset  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "datasets", module)
+    hub_module = types.ModuleType("huggingface_hub")
+    hub_module.hf_hub_download = hf_hub_download  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub_module)
     return calls
 
 
@@ -54,11 +61,17 @@ def test_downloads_go_in_the_users_cache_folder(
     assert hub.cache_folder() == Path.home() / ".cache" / "ai-voice-learner"
 
 
-def test_a_data_file_on_the_hub_is_loaded_as_json_lines(
+def test_a_data_file_on_the_hub_is_downloaded_to_its_cache_and_loaded_as_json_lines(
     loads: list[tuple[tuple[Any, ...], dict[str, Any]]],
 ) -> None:
     hub.rows(SLF5K)
-    assert loads == [(("json",), {"data_files": SLF5K.where, "split": "train"})]
+    assert loads == [
+        (
+            ("download",),
+            {"repo_id": "JeremyAlain/SLF5K", "filename": "train.jsonl", "repo_type": "dataset"},
+        ),
+        (("json",), {"data_files": "/cache/train.jsonl", "split": "train"}),
+    ]
 
 
 def paper(number: int, *, highlights: bool = True, abstract: bool = True) -> dict[str, Any]:

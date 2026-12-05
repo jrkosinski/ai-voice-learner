@@ -4,9 +4,13 @@ What's open, newest first, dated.
 
 ## 2026-12-05
 
-- **The PRELUDE eval hasn't run.** There are no Anthropic credentials on this machine yet. Its
-  data reading was tried on the smaller sources; CNN/DailyMail, Wikipedia and the Elsevier zip
-  haven't been downloaded
+- **The PRELUDE eval hasn't run.** There are no Anthropic credentials on this machine yet, and the
+  `eval` environment has no key. Its data reading was tried on the smaller sources; CNN/DailyMail,
+  Wikipedia and the Elsevier zip haven't been downloaded. The Eval workflow's first run will be the
+  first time for both
+- **A full run may not fit in a job.** GitHub stops a job at six hours. How long 200 messages take
+  with a voice, at up to three calls to the writer and two to the user each, shows on the first
+  full run
 - **Its numbers won't compare with the paper's.** Claude plays the user where GPT-4 did, with no
   temperature to pin. How far a run varies from the next is unknown until it's been run more than
   once on a sample

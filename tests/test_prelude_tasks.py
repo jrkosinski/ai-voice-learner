@@ -115,7 +115,8 @@ def test_a_sample_is_the_same_for_a_seed_and_mixes_the_sources() -> None:
 def test_a_sample_leaves_out_the_rows_a_source_drops() -> None:
     rows = {"one": [{"text": "drop me"}] * 10 + [{"text": "keep"}], "two": ROWS["two"]}
     messages = sample(TASK, count=4, seed=0, rows=lambda source: rows[source.name])
-    assert [message.article for message in messages if message.source == "one"] == ["keep"]
+    kept = [message for message in messages if message.source == "one"]
+    assert [(message.article, message.row) for message in kept] == [("keep", 10)]
 
 
 def test_a_count_that_doesnt_divide_rounds_each_share_down_as_prelude_does() -> None:
@@ -131,3 +132,9 @@ def test_a_message_says_where_it_came_from() -> None:
     message = sample(TASK, count=2, seed=0, rows=rows_of)[0]
     assert isinstance(message, Message)
     assert message.source in {"one", "two"}
+
+
+def test_a_message_names_the_row_its_article_came_from() -> None:
+    for message in sample(TASK, count=10, seed=0, rows=rows_of):
+        number = int(message.article.split()[1])
+        assert message.row == number

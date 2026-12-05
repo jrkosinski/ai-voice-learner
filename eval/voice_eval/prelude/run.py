@@ -8,6 +8,7 @@ keeps coming back, a wrong model name or an outage, would be paid for again on e
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -36,13 +37,17 @@ class Editor(Protocol):
 class Record:
     """One message of a run: what was written, what the user made of it, the cost, the usage.
 
-    `draft_model` wrote the cold answer, `model` the answer, and `user_model` the user's last word.
+    `row` finds the article in its source again, and `fingerprint`, the start of the article's
+    SHA-256, says whether the row found is still the same article. `draft_model` wrote the cold
+    answer, `model` the answer, and `user_model` the user's last word.
     """
 
     index: int
     source: str
     preference: str
     article: str
+    row: int | None = None
+    fingerprint: str | None = None
     draft: str | None = None
     answer: str | None = None
     draft_model: str | None = None
@@ -56,9 +61,12 @@ class Record:
     user: Usage = field(default_factory=Usage)
     error: str | None = None
 
-    def to_json(self) -> str:
-        """The record as one line of JSON."""
-        return json.dumps(asdict(self), ensure_ascii=False)
+    def to_json(self, *, articles: bool = True) -> str:
+        """The record as one line of JSON; without its article, unless `articles`."""
+        data = asdict(self)
+        if not articles:
+            del data["article"]
+        return json.dumps(data, ensure_ascii=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +106,10 @@ def summarize(records: Sequence[Record]) -> Summary:
 
 
 def _message(task: Task, index: int, message: Message, agent: Agent, user: Editor) -> Record:
-    record = Record(index, message.source, message.preference, message.article)
+    fingerprint = hashlib.sha256(message.article.encode("utf-8")).hexdigest()[:16]
+    record = Record(
+        index, message.source, message.preference, message.article, message.row, fingerprint
+    )
     try:
         answer = agent.answer(task, message)
     except UnfinishedError as error:
