@@ -390,3 +390,8 @@ def test_a_byte_order_mark_stays_in_the_preamble() -> None:
 def test_unchanged_data_leaves_the_block_as_the_person_wrote_it() -> None:
     text = "## A\n\n```voice\n# a note I keep\npinned   =   true\n```\n"
     assert parse_rules(text).with_data("A", RuleData(pinned=True)).render() == text
+
+
+def test_taking_out_a_block_keeps_the_paragraphs_around_it_apart() -> None:
+    text = "## A\n\nFirst para.\n\n```voice\npinned = true\n```\nSecond para.\n"
+    assert parse_rules(text).without_blocks() == "## A\n\nFirst para.\n\nSecond para.\n"

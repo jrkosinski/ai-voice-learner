@@ -144,6 +144,23 @@ class Document[D]:
         """Write the document out: the text it was read from, with any new data in place."""
         return self.preamble + "".join(section.text for section in self.sections)
 
+    def without_blocks(self) -> str:
+        """The document as the person wrote it, with the system's `voice` blocks taken out."""
+        parts = [self.preamble]
+        for section in self.sections:
+            if section.block is None:
+                parts.append(section.text)
+                continue
+            start, end = section.block
+            removed = _without_block(section.text, start, end)
+            after = section.text[end:]
+            before = removed[: len(removed) - len(after)]
+            # Text right after the block would run into the paragraph before it; keep them apart.
+            if after[:1] not in ("", "\n", "\r") and not before.endswith(("\n\n", "\n\r\n")):
+                removed = before + _line_end(before, "\n") + after
+            parts.append(removed)
+        return "".join(parts)
+
     def section(self, title: str) -> Section[D]:
         """Return the section with this title."""
         for section in self.sections:

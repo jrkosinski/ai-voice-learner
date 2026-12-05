@@ -20,6 +20,8 @@ its GitHub release notes.
 - The model: a port the core drafts through, and a Claude adapter (Claude Opus 5.5 at medium effort
   by default, the rules cached, refusals retried on a fallback model), chosen per voice in
   `voice.toml`
+- Drafting and rewriting in a voice, as a library: `draft_into` and `rewrite_in_place`, with the
+  voice as a cached system prompt and a baseline of what the model wrote kept in `.voice/`
 
 ## [0.0.1] - 2026-12-05
 

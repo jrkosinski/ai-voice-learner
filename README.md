@@ -11,7 +11,8 @@ turns the patterns that hold up into rules the next draft follows.
 
 Nothing works end to end yet. Built so far: the tooling, CI and the release pipeline; the pair, the
 record of one correction that everything else learns from; the voice folder the learner reads and
-writes; and the model it drafts with. The learner comes in pull requests from here.
+writes; the model; and drafting and rewriting in a voice, as a library. The learner comes in pull
+requests from here.
 
 ## Pairs
 
@@ -72,6 +73,42 @@ model, and a voice naming another model sends none unless it sets one. The voice
 across calls. If Claude declines, the API runs the request again on a fallback model before giving
 up. Credentials come from `ANTHROPIC_API_KEY` or an `ant auth login` profile. `docs/decisions/0007`
 says why.
+
+## Writing in a Voice
+
+`draft_into` drafts a new document from a request, and `rewrite_in_place` rewrites one, both in a
+voice. The model gets one system prompt per voice, built the same way every time: the rules, the
+essence and the illustrative pairs, with the `voice` blocks taken out. What the model wrote goes
+into the document, and a baseline of it is kept beside the document in `.voice/`: the text, what
+it started from (the request, or the person's original for a rewrite), the voice, the model and
+the time. Learning will diff the person's edits against that baseline.
+
+```python
+from datetime import UTC, datetime
+from pathlib import Path
+
+from voice_learner.adapters.claude import ClaudeModel
+from voice_learner.adapters.voice_folder import VoiceFolder
+from voice_learner.adapters.workspace_folder import FolderWorkspace
+from voice_learner.core.writing import draft_into
+
+voice = VoiceFolder(Path("examples/voices/default")).load()
+written = draft_into(
+    "notes/update.md",
+    "a short status update on the rollout",
+    voice=voice,
+    model=ClaudeModel.from_settings(voice.settings),
+    workspace=FolderWorkspace(Path(".")),
+    now=datetime.now(UTC),
+)
+print(written.usage)
+```
+
+Nothing the person wrote is lost. Drafting over a document that exists, or over a document's
+baseline, is refused unless the call passes `replace=True`. An edit the person saves while the model
+is answering wins, and the model's text isn't written. A read-only document is left alone, and a
+rewrite keeps the original in its baseline. The path, the permissions and the time are checked
+before the model is asked. `docs/decisions/0008` says why.
 
 ## Development
 
