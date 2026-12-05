@@ -25,7 +25,7 @@ BASELINE = Baseline(
     text="Draft.\n",
 )
 VOICE = Voice(
-    settings=Settings(name="default"),
+    settings=Settings(name="default", cut_pass=False),
     rules=parse_rules("## Fewer Words\n\nSay it.\n"),
     essence=parse_essence(""),
     examples="",

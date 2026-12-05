@@ -45,17 +45,27 @@ class Check:
     patterns: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        """Refuse an empty check, an empty word, and a pattern that doesn't compile."""
+        """Refuse an empty check, a blank word, and a pattern that's broken or matches nothing."""
         if not self.words and not self.patterns:
             raise ValueError("a check needs words, patterns or both")
         for word in self.words:
             _check_text(word, "words")
+            if not word.strip():
+                raise ValueError("a word needs a character other than a space in it")
         for pattern in self.patterns:
             _check_text(pattern, "patterns")
             try:
-                re.compile(pattern)
+                compiled = re.compile(pattern)
             except re.error as error:
                 raise ValueError(f"pattern {pattern!r} doesn't compile: {error}") from error
+            if any(
+                match.start() == match.end()
+                for probe in ("", " ", "a", "a b.\n")
+                for match in compiled.finditer(probe)
+            ):
+                raise ValueError(
+                    f"pattern {pattern!r} can match empty text, and would be found everywhere"
+                )
 
 
 @dataclass(frozen=True, slots=True)

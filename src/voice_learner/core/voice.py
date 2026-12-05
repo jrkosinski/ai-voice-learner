@@ -21,14 +21,17 @@ class Settings:
 
     `graduate_after` is how many pairs showing one pattern make it a candidate rule. `model` and
     `effort` choose the model that drafts in this voice and how hard it thinks; left out, the model
-    adapter's defaults apply. Which models and efforts exist is the adapter's to check. Switches for
-    the learning mechanisms join as each one is built.
+    adapter's defaults apply. Which models and efforts exist is the adapter's to check.
+
+    `cut_pass` switches the second pass after every draft or rewrite, the one that only cuts. Every
+    mechanism has a switch, for the ablation that measures what each one adds.
     """
 
     name: str
     graduate_after: int = GRADUATE_AFTER
     model: str | None = None
     effort: str | None = None
+    cut_pass: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +60,7 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
         table: dict[str, Any] = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise VoiceFormatError(f"not valid TOML: {error}") from error
-    unknown = sorted(set(table) - {"name", "learning", "model"})
+    unknown = sorted(set(table) - {"name", "learning", "model", "writing"})
     if unknown:
         raise VoiceFormatError(f"unknown setting {unknown[0]!r}")
     name = table.get("name", default_name)
@@ -70,7 +73,17 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
     model = _table(table, "model", {"name", "effort"})
     model_name = _word(model.get("name"), "the model's name")
     effort = _word(model.get("effort"), "effort")
-    return Settings(name=name, graduate_after=graduate_after, model=model_name, effort=effort)
+    writing = _table(table, "writing", {"cut_pass"})
+    cut_pass = writing.get("cut_pass", True)
+    if type(cut_pass) is not bool:
+        raise VoiceFormatError("cut_pass must be true or false")
+    return Settings(
+        name=name,
+        graduate_after=graduate_after,
+        model=model_name,
+        effort=effort,
+        cut_pass=cut_pass,
+    )
 
 
 def _word(value: object, what: str) -> str | None:

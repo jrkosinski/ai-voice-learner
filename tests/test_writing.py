@@ -14,15 +14,17 @@ from voice_learner.core.baselines import (
     baseline_from_json,
     baseline_to_json,
 )
+from voice_learner.core.checks import Finding
 from voice_learner.core.documents import Check, RuleData, parse_essence, parse_rules
 from voice_learner.core.voice import Settings, Voice
 from voice_learner.core.writing import (
+    CUT_LIMIT,
     WritingError,
     draft_into,
     rewrite_in_place,
     system_prompt,
 )
-from voice_learner.ports.model import ModelRefusedError, Usage
+from voice_learner.ports.model import Completion, ModelCutOffError, ModelRefusedError, Usage
 
 WHEN = datetime(2026, 12, 5, 9, 30, tzinfo=UTC)
 
@@ -46,10 +48,14 @@ Use them.
 
 
 def make_voice(
-    rules: str = RULES, essence: str = "## Plain\n\nBlunt.\n", examples: str = "> before\n"
+    rules: str = RULES,
+    essence: str = "## Plain\n\nBlunt.\n",
+    examples: str = "> before\n",
+    *,
+    cut_pass: bool = False,
 ) -> Voice:
     return Voice(
-        settings=Settings(name="default"),
+        settings=Settings(name="default", cut_pass=cut_pass),
         rules=parse_rules(rules),
         essence=parse_essence(essence),
         examples=examples,
@@ -499,3 +505,260 @@ def test_a_bad_baseline_file_is_refused_with_the_reason(text: str, message: str)
 
 def test_the_format_version_is_written() -> None:
     assert json.loads(baseline_to_json(make_baseline()))["v"] == FORMAT_VERSION
+
+
+# The cut pass.
+
+CHECKED = """\
+## Banned Words
+
+```voice
+check = { words = ["genuinely"] }
+```
+"""
+
+
+def test_the_cut_pass_runs_after_the_draft_and_its_text_is_written() -> None:
+    model = FakeModel(answers=["It is genuinely ready.", "It is ready."])
+    workspace = FakeWorkspace()
+    written = draft_into(
+        "a.md",
+        "a status",
+        voice=make_voice(CHECKED, cut_pass=True),
+        model=model,
+        workspace=workspace,
+        now=WHEN,
+    )
+    assert len(model.calls) == 2
+    system, prompt = model.calls[1]
+    assert system == system_prompt(make_voice(CHECKED))
+    assert "It is genuinely ready." in prompt
+    assert "line 1" in prompt
+    assert "'Banned Words'" in prompt
+    assert "uses 'genuinely'" in prompt
+    assert workspace.files["a.md"] == "It is ready.\n"
+    assert written.cut is True
+    assert written.findings == ()
+
+
+def test_the_cut_pass_asks_to_cut_and_add_nothing() -> None:
+    model = FakeModel(answers=["Fine.", "Fine."])
+    draft_into(
+        "a.md",
+        "x",
+        voice=make_voice(cut_pass=True),
+        model=model,
+        workspace=FakeWorkspace(),
+        now=WHEN,
+    )
+    prompt = model.calls[1][1]
+    assert "cutting" in prompt
+    assert "Add nothing" in prompt
+    assert "<found>" not in prompt
+
+
+def test_a_rewrite_gets_the_cut_pass_too() -> None:
+    model = FakeModel(answers=["Genuinely theirs.", "Theirs."])
+    workspace = FakeWorkspace(files={"a.md": "Mine.\n"})
+    written = rewrite_in_place(
+        "a.md", voice=make_voice(CHECKED, cut_pass=True), model=model, workspace=workspace, now=WHEN
+    )
+    assert workspace.files["a.md"] == "Theirs.\n"
+    assert written.cut is True
+
+
+def test_a_voice_can_switch_the_cut_pass_off() -> None:
+    model = FakeModel(answers=["It is genuinely ready."])
+    written = draft_into(
+        "a.md",
+        "x",
+        voice=make_voice(CHECKED, cut_pass=False),
+        model=model,
+        workspace=FakeWorkspace(),
+        now=WHEN,
+    )
+    assert len(model.calls) == 1
+    assert written.cut is None
+    assert written.findings == (
+        Finding(rule="Banned Words", line=1, found="genuinely", reason="uses 'genuinely'"),
+    )
+
+
+def test_a_cut_that_comes_back_longer_than_the_draft_is_thrown_away() -> None:
+    draft = "It is ready."
+    longer = draft + " " + "And a new sentence the cut pass had no business adding." * 2
+    assert len(longer) > len(draft) * CUT_LIMIT
+    workspace = FakeWorkspace()
+    written = draft_into(
+        "a.md",
+        "x",
+        voice=make_voice(cut_pass=True),
+        model=FakeModel(answers=[draft, longer]),
+        workspace=workspace,
+        now=WHEN,
+    )
+    assert workspace.files["a.md"] == "It is ready.\n"
+    assert written.cut is False
+
+
+def test_a_cut_pass_that_fails_keeps_the_draft_and_counts_what_it_used() -> None:
+    calls = []
+
+    def answer(_system: str, prompt: str) -> str:
+        calls.append(prompt)
+        if len(calls) == 2:
+            raise ModelCutOffError("ran out", usage=Usage(output_tokens=7))
+        return "It is genuinely ready."
+
+    workspace = FakeWorkspace()
+    written = draft_into(
+        "a.md",
+        "x",
+        voice=make_voice(CHECKED, cut_pass=True),
+        model=FakeModel(answers=answer),
+        workspace=workspace,
+        now=WHEN,
+    )
+    assert workspace.files["a.md"] == "It is genuinely ready.\n"
+    assert written.cut is False
+    assert written.usage.output_tokens == 7
+    assert [finding.found for finding in written.findings] == ["genuinely"]
+
+
+def test_the_findings_are_of_the_text_written() -> None:
+    written = draft_into(
+        "a.md",
+        "x",
+        voice=make_voice(CHECKED, cut_pass=True),
+        model=FakeModel(answers=["Genuinely one.", "Genuinely two."]),
+        workspace=FakeWorkspace(),
+        now=WHEN,
+    )
+    assert [(finding.found, finding.line) for finding in written.findings] == [("Genuinely", 1)]
+
+
+def test_a_cut_reply_that_isnt_an_edit_of_the_draft_is_thrown_away() -> None:
+    draft = " ".join(f"Sentence {n} says one more true thing about the rollout." for n in range(30))
+    workspace = FakeWorkspace()
+    written = draft_into(
+        "a.md",
+        "x",
+        voice=make_voice(cut_pass=True),
+        model=FakeModel(answers=[draft, "The draft breaks no rule."]),
+        workspace=workspace,
+        now=WHEN,
+    )
+    assert workspace.files["a.md"] == draft + "\n"
+    assert written.cut is False
+
+
+def test_a_heavy_cut_that_keeps_the_drafts_words_is_kept() -> None:
+    draft = "One two three four five six seven eight nine ten."
+    cut = "One two three four five six."
+    written = draft_into(
+        "a.md",
+        "x",
+        voice=make_voice(cut_pass=True),
+        model=FakeModel(answers=[draft, cut]),
+        workspace=FakeWorkspace(),
+        now=WHEN,
+    )
+    assert written.cut is True
+
+
+def test_a_rewrites_cut_pass_is_told_to_keep_every_fact() -> None:
+    model = FakeModel(answers=["Theirs.", "Theirs."])
+    rewrite_in_place(
+        "a.md",
+        voice=make_voice(cut_pass=True),
+        model=model,
+        workspace=FakeWorkspace(files={"a.md": "Mine.\n"}),
+        now=WHEN,
+    )
+    cut_prompt = model.calls[1][1]
+    for kept in ("fact", "number", "name", "link", "quotation"):
+        assert kept in cut_prompt
+
+
+def test_a_drafts_cut_pass_isnt_held_to_the_rewrite_promise() -> None:
+    model = FakeModel(answers=["Text.", "Text."])
+    draft_into(
+        "a.md",
+        "x",
+        voice=make_voice(cut_pass=True),
+        model=model,
+        workspace=FakeWorkspace(),
+        now=WHEN,
+    )
+    assert "quotation" not in model.calls[1][1]
+
+
+def test_a_write_the_person_beat_still_reports_what_both_calls_used() -> None:
+    class Spender(FakeModel):
+        def complete(self, *, system: str, prompt: str) -> Completion:
+            completion = super().complete(system=system, prompt=prompt)
+            return Completion(completion.text, Usage(output_tokens=5), completion.model)
+
+    workspace = FakeWorkspace(files={"a.md": "Mine.\n"})
+
+    def answer(_system: str, _prompt: str) -> str:
+        workspace.files["a.md"] = "Mine, edited.\n"
+        return "Theirs."
+
+    with pytest.raises(WritingError, match="changed while") as refused:
+        rewrite_in_place(
+            "a.md",
+            voice=make_voice(cut_pass=True),
+            model=Spender(answers=answer),
+            workspace=workspace,
+            now=WHEN,
+        )
+    assert refused.value.usage.output_tokens == 10
+
+
+def test_the_baseline_names_the_model_whose_text_was_written() -> None:
+    names = iter(["drafter", "fallback"])
+
+    class Named(FakeModel):
+        def complete(self, *, system: str, prompt: str) -> Completion:
+            completion = super().complete(system=system, prompt=prompt)
+            return Completion(completion.text, completion.usage, next(names))
+
+    written = draft_into(
+        "a.md",
+        "x",
+        voice=make_voice(cut_pass=True),
+        model=Named(answers=["Text here.", "Text here."]),
+        workspace=FakeWorkspace(),
+        now=WHEN,
+    )
+    assert written.baseline.model == "fallback"
+
+
+def test_a_voice_with_nothing_to_cut_to_skips_the_cut_pass() -> None:
+    model = FakeModel(answers=["Text."])
+    written = draft_into(
+        "a.md",
+        "x",
+        voice=make_voice(rules="", essence="", examples="", cut_pass=True),
+        model=model,
+        workspace=FakeWorkspace(),
+        now=WHEN,
+    )
+    assert len(model.calls) == 1
+    assert written.cut is None
+
+
+@pytest.mark.parametrize(("draft", "kept"), [("Words to keep.", False), ("...", True)])
+def test_a_cut_with_no_words_left_is_kept_only_for_a_draft_with_none(
+    draft: str, kept: bool
+) -> None:
+    written = draft_into(
+        "a.md",
+        "x",
+        voice=make_voice(cut_pass=True),
+        model=FakeModel(answers=[draft, "-"]),
+        workspace=FakeWorkspace(),
+        now=WHEN,
+    )
+    assert written.cut is kept
