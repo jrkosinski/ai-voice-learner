@@ -4,6 +4,19 @@ What's open, newest first, dated.
 
 ## 2026-12-05
 
+- **The cut pass hasn't met the model.** Whether it cuts without rewording, and how often its
+  edit is thrown away, shows on the first live runs. The limits on how much longer a cut may come
+  back, and on how few of the draft's words it may keep, are first guesses
+- **Indented code is checked as prose.** A code block marked by its indent alone, with no fence,
+  is checked like the prose around it
+- **A pattern that matches empty text gets past the refusal if it does so only rarely.** It's
+  refused when a few probe texts show it; `check` skips the empty matches of one that gets past
+- **A pattern can be slow.** Declared patterns are regular expressions written by the voice's
+  owner and run as written; one that backtracks badly would stall `check` on a long text
+- **The checks find a rule's own examples.** Run over the example voice's rules file, they find
+  the banned words where the rules name them; a text that quotes a banned word to discuss it is
+  flagged the same way
+
 - **The drafting and rewriting prompts haven't met the model.** They're tested for what they send,
   against a fake; how well the drafts follow a voice, and whether the model keeps to "the text
   alone", shows on the first live run

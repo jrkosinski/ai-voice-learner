@@ -11,8 +11,8 @@ turns the patterns that hold up into rules the next draft follows.
 
 Nothing works end to end yet. Built so far: the tooling, CI and the release pipeline; the pair, the
 record of one correction that everything else learns from; the voice folder the learner reads and
-writes; the model; and drafting and rewriting in a voice, as a library. The learner comes in pull
-requests from here.
+writes; the model; drafting and rewriting in a voice, as a library; and the checks and the cut
+pass. The learner comes in pull requests from here.
 
 ## Pairs
 
@@ -109,6 +109,23 @@ baseline, is refused unless the call passes `replace=True`. An edit the person s
 is answering wins, and the model's text isn't written. A read-only document is left alone, and a
 rewrite keeps the original in its baseline. The path, the permissions and the time are checked
 before the model is asked. `docs/decisions/0008` says why.
+
+## Checks and the Cut Pass
+
+`check(voice, text)` runs the rules' declared checks in plain code and returns each place a text
+breaks one, with the rule, the line and what it found. Words are found whole and in any case, and
+a phrase across any spacing; patterns are regular expressions. Only prose is checked: fenced code,
+code spans, link targets, URLs and HTML are skipped. A code block marked by its indent alone is
+checked as prose.
+
+After every draft or rewrite, a second model call only cuts. It gets the draft back with what the
+checks found and is told to cut, or make the smallest change that brings a sentence within the
+rules, and to add nothing; a rewrite's cut is also told to keep every fact the person's text held.
+The rules no check covers are the model's to judge. A cut more than a tenth longer than the draft,
+or with fewer than half its words from it, is thrown away, and so is a cut pass that fails: the
+draft goes in. A voice with nothing in it yet skips the pass, and a voice can switch it off with
+`cut_pass = false` under `[writing]` in its `voice.toml`. What the checks find in the text written
+comes back with it. `docs/decisions/0009` says why.
 
 ## Development
 

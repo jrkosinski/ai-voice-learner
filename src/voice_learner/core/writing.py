@@ -6,6 +6,15 @@ blocks taken out, since they're data for the code, not guidance for the writer. 
 wrote goes into the document, and a baseline of it is kept for learning to diff the person's edits
 against.
 
+After the draft, unless the voice switches it off, a second pass only cuts: the model gets the
+draft back with what the declared checks found in it, and is told to cut, or make the smallest
+change that brings a sentence within the rules, and add nothing. A rewrite's cut is also told to
+keep every fact the person's text held. A cut that comes back more than a tenth longer than the
+draft added something; one with fewer than half its words from the draft isn't an edit of it.
+Either is thrown away, and so is a cut pass that fails: the draft goes in. A voice with no rules,
+essence or examples has nothing to cut to, and skips the pass. What the checks find in the text
+written comes back with it.
+
 Writing refuses to lose anything the person wrote. Everything that can be checked is checked before
 the model is asked: the document's path, that it can be written, the time. Drafting over a
 document that exists, or over a document's baseline, needs `replace`. The document is written only
@@ -15,12 +24,15 @@ keeps the person's original in its baseline, and their line endings in the text.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
+from difflib import SequenceMatcher
 
 from voice_learner.core.baselines import Baseline, BaselineFormatError, Kind
+from voice_learner.core.checks import Finding, check
 from voice_learner.core.voice import Voice
-from voice_learner.ports.model import Completion, Model, Usage
+from voice_learner.ports.model import Completion, Model, ModelError, Usage
 from voice_learner.ports.workspace import Workspace
 
 INTRODUCTION = (
@@ -45,17 +57,50 @@ and quotations, the order of its points, and its Markdown structure. Change only
 
 Reply with the rewritten text alone: no preamble, no notes on it, no code fence around it."""
 
+CUT = """\
+Below is a draft written in the voice. Edit it only by cutting, or by the smallest change that \
+brings a sentence within the rules: a word swapped, a clause dropped. Add nothing: no new facts, \
+sentences or points.{keep} If the draft breaks no rule, return it as it is.
+{found}
+{draft}
+
+Reply with the edited text alone: no preamble, no notes on it, no code fence around it."""
+
+KEEP = (
+    " The draft rewrites a person's text: keep every fact, number, name, link and quotation in it, "
+    "and cut only the wording."
+)
+
+# A cut longer than this, against the draft, added something; one with less than this share of
+# its words from the draft isn't an edit of it. Either is thrown away.
+CUT_LIMIT = 1.1
+CUT_SIMILARITY = 0.5
+
 
 class WritingError(Exception):
-    """Writing that was refused, and why; nothing was written."""
+    """Writing that was refused, and why; nothing was written.
+
+    `usage` is what the model had used when the refusal came: nothing, unless it came after a call.
+    """
+
+    def __init__(self, message: str, *, usage: Usage | None = None) -> None:
+        super().__init__(message)
+        self.usage = usage if usage is not None else Usage()
 
 
 @dataclass(frozen=True, slots=True)
 class Written:
-    """What went into a document, and what the model used to write it."""
+    """What went into a document, and what writing it took.
+
+    `cut` says whether the cut pass's edit went in: None when the pass didn't run, False when it
+    failed or its edit was thrown away. `findings` are what the declared checks find in the text
+    written.
+    """
 
     baseline: Baseline
     usage: Usage
+    cut: bool | None
+    findings: tuple[Finding, ...]
 
 
 def system_prompt(voice: Voice) -> str:
@@ -96,10 +141,19 @@ def draft_into(
             raise WritingError(f"{document} exists; drafting into it would lose what's there")
         _refuse_baseline(workspace, document)
     prompt = DRAFT.format(request=_tagged("request", request.strip()))
-    completion = model.complete(system=system_prompt(voice), prompt=prompt)
-    baseline = _baseline(Kind.DRAFT, request, completion, voice, now, line_end="\n")
-    workspace.keep(document, baseline, expected=expected, replace=replace)
-    return Written(baseline=baseline, usage=completion.usage)
+    return _write(
+        workspace,
+        document,
+        kind=Kind.DRAFT,
+        source=request,
+        prompt=prompt,
+        voice=voice,
+        model=model,
+        now=now,
+        expected=expected,
+        replace=replace,
+        line_end="\n",
+    )
 
 
 def rewrite_in_place(
@@ -120,11 +174,89 @@ def rewrite_in_place(
     if not replace:
         _refuse_baseline(workspace, document)
     prompt = REWRITE.format(text=_tagged("text", original.strip()))
-    completion = model.complete(system=system_prompt(voice), prompt=prompt)
-    line_end = "\r\n" if "\r\n" in original else "\n"
-    baseline = _baseline(Kind.REWRITE, original, completion, voice, now, line_end=line_end)
-    workspace.keep(document, baseline, expected=original, replace=replace)
-    return Written(baseline=baseline, usage=completion.usage)
+    return _write(
+        workspace,
+        document,
+        kind=Kind.REWRITE,
+        source=original,
+        prompt=prompt,
+        voice=voice,
+        model=model,
+        now=now,
+        expected=original,
+        replace=replace,
+        line_end="\r\n" if "\r\n" in original else "\n",
+    )
+
+
+def _write(
+    workspace: Workspace,
+    document: str,
+    *,
+    kind: Kind,
+    source: str,
+    prompt: str,
+    voice: Voice,
+    model: Model,
+    now: datetime,
+    expected: str | None,
+    replace: bool,
+    line_end: str,
+) -> Written:
+    system = system_prompt(voice)
+    written = model.complete(system=system, prompt=prompt)
+    usage, cut = written.usage, None
+    findings = check(voice, written.text.strip())
+    if voice.settings.cut_pass and (system or findings):
+        edit, cut_usage = _cut_pass(written.text.strip(), findings, kind, model, system)
+        usage += cut_usage
+        cut = edit is not None
+        written = edit if edit is not None else written
+    baseline = _baseline(kind, source, written.text, written.model, voice, now, line_end=line_end)
+    try:
+        workspace.keep(document, baseline, expected=expected, replace=replace)
+    except WritingError as error:
+        raise WritingError(str(error), usage=usage) from error
+    findings = check(voice, baseline.text)
+    return Written(baseline=baseline, usage=usage, cut=cut, findings=tuple(findings))
+
+
+def _cut_pass(
+    draft: str, findings: list[Finding], kind: Kind, model: Model, system: str
+) -> tuple[Completion | None, Usage]:
+    """Ask the model to cut the draft to the rules: its edit, or None to keep the draft."""
+    found = ""
+    if findings:
+        lines = "\n".join(
+            f"- line {finding.line}, rule {finding.rule!r}: {finding.reason}"
+            for finding in findings
+        )
+        found = (
+            "\nPlain code found these, which the edit has to fix:\n\n"
+            + _tagged("found", lines)
+            + "\n"
+        )
+    keep = KEEP if kind is Kind.REWRITE else ""
+    prompt = CUT.format(keep=keep, found=found, draft=_tagged("draft", draft))
+    try:
+        completion = model.complete(system=system, prompt=prompt)
+    except ModelError as error:
+        return None, error.usage
+    if not _is_cut(draft, completion.text.strip()):
+        return None, completion.usage
+    return completion, completion.usage
+
+
+def _is_cut(draft: str, edited: str) -> bool:
+    """Whether the edit is a cut of the draft: not much longer, and made of the draft's words."""
+    if not edited or len(edited) > len(draft) * CUT_LIMIT:
+        return False
+    before, after = re.findall(r"\w+", draft.lower()), re.findall(r"\w+", edited.lower())
+    if not after:
+        return not before
+    matcher = SequenceMatcher(None, before, after, autojunk=False)
+    kept = sum(block.size for block in matcher.get_matching_blocks())
+    return kept >= len(after) * CUT_SIMILARITY
 
 
 def _tagged(tag: str, text: str) -> str:
@@ -154,14 +286,21 @@ def _refuse_baseline(workspace: Workspace, document: str) -> None:
 
 
 def _baseline(
-    kind: Kind, source: str, completion: Completion, voice: Voice, now: datetime, *, line_end: str
+    kind: Kind,
+    source: str,
+    text: str,
+    model: str,
+    voice: Voice,
+    now: datetime,
+    *,
+    line_end: str,
 ) -> Baseline:
-    text = completion.text.strip().replace("\r\n", "\n").replace("\n", line_end) + line_end
+    written = text.strip().replace("\r\n", "\n").replace("\n", line_end) + line_end
     return Baseline(
         kind=kind,
         voice=voice.settings.name,
-        model=completion.model,
+        model=model,
         created_at=now,
         source=source,
-        text=text,
+        text=written,
     )

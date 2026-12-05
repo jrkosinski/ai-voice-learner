@@ -226,6 +226,17 @@ def test_default_data_for_a_rule_with_no_block_changes_nothing() -> None:
     assert parse_rules(RULES).with_data("Contractions", RuleData()).render() == RULES
 
 
+@pytest.mark.parametrize("pattern", ["x*", "(?m)[ \\t]*$", "\\b", ""])
+def test_a_pattern_that_can_match_empty_text_is_refused(pattern: str) -> None:
+    with pytest.raises(ValueError, match="pattern"):
+        Check(patterns=(pattern,))
+
+
+def test_a_word_of_spaces_alone_is_refused() -> None:
+    with pytest.raises(ValueError, match="other than a space"):
+        Check(words=(" ",))
+
+
 def test_a_word_that_isnt_valid_unicode_is_refused() -> None:
     with pytest.raises(ValueError, match="Unicode"):
         Check(words=("\ud800",))
