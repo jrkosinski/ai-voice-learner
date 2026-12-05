@@ -4,9 +4,9 @@ What's open, newest first, dated.
 
 ## 2026-12-05
 
-- **Dependabot hasn't run yet.** Its config passed the schema hook and GitHub's own check of the
-  file on the pull request, but GitHub runs it from main, after the merge. Unseen so far: how its
-  pre-commit updater handles the `# frozen:` comments beside the pinned commits
+- **Dependabot's pre-commit updater hasn't changed anything yet.** Its first run after the merge
+  passed for uv, the actions and the hooks, with nothing to update. How it handles the `# frozen:`
+  comments beside the pinned commits shows on its first hook bump
 - **Dependabot's uv and `required-version` can drift apart.** Dependabot's uv updater runs the uv
   its image bundles, and a `required-version` that excludes it stops every uv update, security
   updates included. The bound covers the whole uv release line the project uses; when either moves
