@@ -4,6 +4,19 @@ What's open, newest first, dated.
 
 ## 2026-12-05
 
+- **The drafting and rewriting prompts haven't met the model.** They're tested for what they send,
+  against a fake; how well the drafts follow a voice, and whether the model keeps to "the text
+  alone", shows on the first live run
+- **A document and its baseline are written one after the other.** The document goes first; if the
+  baseline then fails to write, the document has the model's text and no baseline to learn from
+- **A baseline doesn't record whether it's been learned from.** Every baseline refuses the next
+  draft or rewrite of its document unless the call passes `replace`. Learning will need a way to
+  mark it, in a later version of the format
+- **An edit can still lose a race with a write.** The document is checked just before the new file
+  takes its place; an edit saved between that check and the swap is overwritten
+- **There's no command line yet.** Drafting and rewriting are a library for now; the MCP server
+  and the eval are the first callers planned
+
 - **The Claude adapter hasn't called Claude.** It's tested against recorded responses through a
   mock transport, which runs the SDK's own request building and response parsing, but no request
   has reached the API: whether the cache is hit, how a fallback answer looks, and what the calls
