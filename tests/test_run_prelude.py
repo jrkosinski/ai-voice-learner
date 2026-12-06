@@ -364,3 +364,56 @@ def test_the_summary_names_the_models_that_wrote(tmp_path: Path) -> None:
     text = summary.read_text()
     assert f"| Writer | {DEFAULT_MODEL}-fallback |" in text
     assert f"| User | {DEFAULT_MODEL}-fallback |" in text
+
+
+def revising(_system: str, prompt: str) -> str:
+    if prompt.endswith("Please answer yes or no."):
+        return "No."
+    if "Please revise" in prompt:
+        return "What the user wrote."
+    return "Some text."
+
+
+def test_the_samples_agent_rewrites_after_each_users_revisions(tmp_path: Path) -> None:
+    models: dict[str, FakeModel] = {}
+
+    def made(name: str) -> Model:
+        models[name] = models.get(name) or FakeModel(answers=revising, name=name)
+        return models[name]
+
+    summary = tmp_path / "summary.md"
+    args = ["--task", "summarization", "--count", "10", "--out", str(tmp_path / "r.jsonl")]
+    code = run_prelude.main(
+        [*args, "--samples", "--summary", str(summary)],
+        model_for=made,
+        voice_model=lambda settings: made(f"voice:{settings.name}:{settings.model}"),
+        rows=rows,
+    )
+    assert code == 0
+    systems = [system for system, _ in models["voice:samples:None"].calls]
+    assert len(systems) == 5
+    assert all("<sample>\nWhat the user wrote.\n</sample>" in system for system in systems)
+    text = summary.read_text()
+    assert "## PRELUDE: summarization, with samples of each user's writing" in text
+    assert "| Rewritten | 5 |" in text
+    assert "| Rewriter | voice:samples:None |" in text
+
+
+def test_samples_and_a_voice_dont_go_together(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    voice = ROOT / "examples" / "voices" / "default"
+    with pytest.raises(SystemExit) as stopped:
+        main(
+            [
+                "--task",
+                "email",
+                "--out",
+                str(tmp_path / "r.jsonl"),
+                "--samples",
+                "--voice",
+                str(voice),
+            ]
+        )
+    assert stopped.value.code == 2
+    assert "not allowed with" in capsys.readouterr().err

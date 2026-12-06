@@ -12,9 +12,13 @@ on:
         options: [summarization, email, both]
         default: summarization
       voice:
-        description: A voice folder in the repo to rewrite the answers in; empty for the cold answer
+        description: A voice folder in the repo to rewrite the answers in; empty for cold or samples
         type: string
         default: ""
+      samples:
+        description: Rewrite the answers after samples of each user's own writing (not with a voice)
+        type: boolean
+        default: false
       count:
         description: Messages to draw for each task (the paper drew 200)
         type: number
@@ -48,10 +52,16 @@ jobs:
       matrix:
         task: ${{ fromJSON(inputs.task == 'both' && '["summarization", "email"]' || format('["{0}"]', inputs.task)) }}
     steps:
-      - name: The eval environment has the key
+      - name: The form asks for one run, and the eval environment has the key
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          VOICE: ${{ inputs.voice }}
+          SAMPLES: ${{ inputs.samples }}
         run: |
+          if [ -n "$VOICE" ] && [ "$SAMPLES" = "true" ]; then
+            echo "::error::A run rewrites in a voice or after samples; this form asks for both."
+            exit 1
+          fi
           if [ -z "$ANTHROPIC_API_KEY" ]; then
             echo "::error::The eval environment has no ANTHROPIC_API_KEY secret."
             exit 1
@@ -94,6 +104,7 @@ jobs:
           HF_DATASETS_OFFLINE: "1"
           TASK: ${{ matrix.task }}
           VOICE: ${{ inputs.voice }}
+          SAMPLES: ${{ inputs.samples }}
           COUNT: ${{ inputs.count }}
           SEED: ${{ inputs.seed }}
           MODEL: ${{ inputs.model }}
@@ -103,6 +114,7 @@ jobs:
           args=(--task "$TASK" --count "$COUNT" --seed "$SEED" --no-articles
             --out "runs/prelude-$TASK.jsonl" --summary "$GITHUB_STEP_SUMMARY")
           if [ -n "$VOICE" ]; then args+=(--voice "$VOICE"); fi
+          if [ "$SAMPLES" = "true" ]; then args+=(--samples); fi
           if [ -n "$MODEL" ]; then args+=(--model "$MODEL"); fi
           if [ -n "$USER_MODEL" ]; then args+=(--user-model "$USER_MODEL"); fi
           uv run --frozen --group eval python eval/run_prelude.py "${args[@]}"

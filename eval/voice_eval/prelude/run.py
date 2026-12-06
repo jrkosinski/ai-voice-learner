@@ -37,7 +37,8 @@ class Editor(Protocol):
 class Record:
     """One message of a run: what was written, what the user made of it, the cost, the usage.
 
-    `row` finds the article in its source again, and `fingerprint`, the start of the article's
+    `rewritten` says whether the cold answer was rewritten. `row` finds the article in its source
+    again, and `fingerprint`, the start of the article's
     SHA-256, says whether the row found is still the same article. `draft_model` wrote the cold
     answer, `model` the answer, and `user_model` the user's last word.
     """
@@ -52,6 +53,7 @@ class Record:
     answer: str | None = None
     draft_model: str | None = None
     model: str | None = None
+    rewritten: bool | None = None
     user_model: str | None = None
     edited: str | None = None
     accepted: bool | None = None
@@ -71,11 +73,16 @@ class Record:
 
 @dataclass(frozen=True, slots=True)
 class Summary:
-    """A run in brief: how many messages, how many failed or were accepted, and the mean cost."""
+    """A run in brief: the messages, how many failed, were accepted or were rewritten, the cost.
+
+    `rewritten` counts the answers rewritten before they went to the user: a samples run sends a
+    user's first answer cold, with no samples to go on.
+    """
 
     messages: int
     failed: int
     accepted: int
+    rewritten: int
     mean_cost: float | None
     writer: Usage
     user: Usage
@@ -99,6 +106,7 @@ def summarize(records: Sequence[Record]) -> Summary:
         messages=len(records),
         failed=sum(record.error is not None for record in records),
         accepted=sum(record.accepted is True for record in records),
+        rewritten=sum(record.rewritten is True for record in records),
         mean_cost=sum(costs) / len(costs) if costs else None,
         writer=sum((record.writer for record in records), Usage()),
         user=sum((record.user for record in records), Usage()),
@@ -143,4 +151,5 @@ def _answered(record: Record, answer: Answer) -> Record:
         writer=answer.usage,
         draft_model=answer.draft_model,
         model=answer.model,
+        rewritten=answer.rewritten,
     )

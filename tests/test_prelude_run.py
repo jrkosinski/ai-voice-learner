@@ -38,6 +38,7 @@ class Agent:
             usage=Usage(output_tokens=3),
             draft_model="cold-model",
             model="voice-model",
+            rewritten=message.article != "Review 0.",
         )
 
     def learn(self, message: Message, before: str, after: str) -> None:
@@ -73,6 +74,8 @@ def test_every_message_gets_a_record_with_its_cost() -> None:
     assert records[1].writer == Usage(output_tokens=3)
     assert records[1].user == Usage(output_tokens=2)
     assert (records[1].draft_model, records[1].model) == ("cold-model", "voice-model")
+    assert [record.rewritten for record in records] == [False, True, True]
+    assert summarize(records).rewritten == 2
     assert records[1].user_model == "user-model"
     assert agent.learned[1] == ("Review 1.", "Summary of Review 1.", "Summary of Review 1. Why?")
 

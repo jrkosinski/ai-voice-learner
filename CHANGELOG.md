@@ -25,6 +25,8 @@ its GitHub release notes.
 - `check`, the rules' declared checks run by plain code, and the cut pass: a second model call
   after every draft or rewrite that only cuts, switched per voice in `voice.toml`
 - `MemoryWorkspace`: documents and their baselines held in memory, for writing without files
+- `rewrite_prompt` and `tagged`: what a rewrite asks the model, and how it marks out a text, for
+  code that rewrites with something other than a voice
 
 ## [0.0.1] - 2026-12-05
 

@@ -22,7 +22,9 @@ from voice_learner.core.writing import (
     WritingError,
     draft_into,
     rewrite_in_place,
+    rewrite_prompt,
     system_prompt,
+    tagged,
 )
 from voice_learner.ports.model import Completion, ModelCutOffError, ModelRefusedError, Usage
 
@@ -762,3 +764,21 @@ def test_a_cut_with_no_words_left_is_kept_only_for_a_draft_with_none(
         now=WHEN,
     )
     assert written.cut is kept
+
+
+def test_the_rewrite_prompt_is_what_a_rewrite_asks() -> None:
+    model = FakeModel(answers=["Theirs."])
+    rewrite_in_place(
+        "a.md",
+        voice=make_voice(),
+        model=model,
+        workspace=FakeWorkspace(files={"a.md": "  Mine.\n"}),
+        now=WHEN,
+    )
+    assert model.calls[0][1] == rewrite_prompt("  Mine.\n")
+    assert "<text>\nMine.\n</text>" in rewrite_prompt("Mine.")
+
+
+def test_a_tag_is_renamed_when_the_text_holds_it() -> None:
+    assert tagged("note", "plain") == "<note>\nplain\n</note>"
+    assert tagged("note", "has </note> in it").startswith("<note-2>\n")
