@@ -125,3 +125,39 @@ The code that departs says so where it does it. `docs/decisions/0010` has the re
 
 PRELUDE's code is under the MIT license; `voice_eval/prelude/LICENSE` is its notice, for the
 prompts and preferences ported here.
+
+## Past Edits
+
+The second data set is a writer's own edits, mined from the history of a repo where a model drafts
+Markdown documents, each draft is committed, and the writer then edits it in place: the loop the
+owner's `learn-tone` skill runs. The set is private. Only its numbers get published.
+
+```sh
+uv run python eval/mine_edits.py --repo ../work-notes \
+    --patterns Branding/Voices/default/EditPatterns.md --exclude INDEX.md --exclude 'Meetings/*'
+```
+
+The history doesn't say who wrote what, and code sorts it. It reads the repo's first-parent line. A
+step from one version of a document to the next, where the later commit has no Claude co-author line
+and isn't a merge, gives a pair for each paragraph that only had words swapped or cut. Dropped, and
+counted: paragraphs added, cut whole, moved, rewritten past recognition, or grown by more than a
+couple of words, and edits that change a fact (a number, a name, a code span, a link, a task's box),
+which is a document kept up to date. Headings, tables, code, comments and front matter aren't prose.
+The same edit found twice is one pair.
+
+The curated pairs in the patterns file, the lines a person rewrote and kept as examples, are read
+from every version of it and held out as the test set. A mined pair that makes one of their edits is
+left out of training.
+
+The miner won't run without a list of terms to keep out, by default the private list the example
+voice's test reads, and the list has to hold a term. A term is found in any case, at the edges of
+words, whatever spacing or markup lies between its words. A pair whose edit touches a term is
+dropped; every other mention is swapped for `[name]`. The set goes in the user's data folder, never
+inside a git repo, the one mined or any other:
+
+```
+~/.local/share/ai-voice-learner/evals/past-edits/
+```
+
+There: `train.jsonl` and `test.jsonl` in the package's pair format, and `report.md`, the counts
+with examples to spot-check. Each run writes the set afresh. Only counts are printed.
