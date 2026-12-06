@@ -3,11 +3,12 @@ r"""Run PRELUDE's benchmark against an agent, and keep a record of every message
     uv run --group eval python eval/run_prelude.py --task summarization --count 200 --seed 0 \
         --out runs/summarization-cold-0.jsonl
 
-Without `--voice`, the user edits the model's cold answer. With `--voice FOLDER`, it edits that
-answer rewritten in the voice. Each message's record goes into `--out` as a line of JSON the moment
-it's done; a run cut short keeps what it finished. A run never writes over an earlier one. The
-summary at the end gives the mean cost and the tokens the writer and the user used; `--summary`
-adds it, as Markdown, to the end of a file, even when the run breaks off.
+Without `--voice` or `--samples`, the user edits the model's cold answer. With `--voice FOLDER`, it
+edits that answer rewritten in the voice; with `--samples`, rewritten after samples of that user's
+own writing, the texts they revised earlier in the run. Each message's record goes into `--out` as a
+line of JSON the moment it's done; a run cut short keeps what it finished. A run never writes over
+an earlier one. The summary at the end gives the mean cost and the tokens the writer and the user
+used; `--summary` adds it, as Markdown, to the end of a file, even when the run breaks off.
 
 `--no-articles` leaves each article out of its record, which names the source and the row that find
 it again. `--fetch-only` downloads every source of the task and stops, calling no model.
@@ -31,7 +32,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from voice_eval.prelude import hub
-from voice_eval.prelude.agents import Agent, Cold, InVoice
+from voice_eval.prelude.agents import Agent, Cold, InVoice, Samples
 from voice_eval.prelude.run import STOP_AFTER, Record, Summary, run, summarize
 from voice_eval.prelude.sources import Row, Source
 from voice_eval.prelude.tasks import TASKS, Task, sample
@@ -60,7 +61,11 @@ def main(
     """Run the benchmark as `argv` asks. Returns the exit code."""
     parser = argparse.ArgumentParser(description="Run PRELUDE's benchmark against an agent.")
     parser.add_argument("--task", choices=sorted(TASKS), required=True)
-    parser.add_argument("--voice", type=Path, help="a voice folder to rewrite the answers in")
+    rewrite = parser.add_mutually_exclusive_group()
+    rewrite.add_argument("--voice", type=Path, help="a voice folder to rewrite the answers in")
+    rewrite.add_argument(
+        "--samples", action="store_true", help="rewrite after samples of each user's writing"
+    )
     parser.add_argument("--count", type=int, default=200, help="messages to draw (200)")
     parser.add_argument("--seed", type=int, default=0, help="the sample's seed (0)")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="the cold answer's model")
@@ -84,7 +89,10 @@ def main(
         voice: Voice | None = None
         try:
             cold = Cold(model_for(args.model))
-            agent: Agent = cold
+            # A samples rewrite uses the model and effort a voice that names none gets.
+            agent: Agent = (
+                Samples(cold, voice_model(Settings(name="samples"))) if args.samples else cold
+            )
             if args.voice:
                 voice = VoiceFolder(args.voice).load()
                 agent = InVoice(cold, voice_model(voice.settings), voice)
@@ -148,7 +156,13 @@ def markdown(
     The models named are those that wrote, from the records, which can include a fallback; the
     ones asked for stand in when nothing was written.
     """
-    agent = f"in the voice at {args.voice}" if voice else "cold"
+    agent = (
+        f"in the voice at {args.voice}"
+        if voice
+        else "with samples of each user's writing"
+        if args.samples
+        else "cold"
+    )
     mean = "none" if summary.mean_cost is None else f"{summary.mean_cost:.1f}"
     rows = [
         ("Messages", str(summary.messages)),
@@ -157,9 +171,11 @@ def markdown(
         ("Mean cost", mean),
         ("Writer", _models([record.draft_model for record in records], args.model)),
     ]
-    if voice:
-        asked = voice.settings.model or DEFAULT_MODEL
-        rows.append(("Rewriter", _models([record.model for record in records], asked)))
+    if voice or args.samples:
+        asked = (voice.settings.model if voice else None) or DEFAULT_MODEL
+        rewrites = [record.model for record in records if record.rewritten]
+        rows.append(("Rewritten", str(summary.rewritten)))
+        rows.append(("Rewriter", _models(rewrites, asked)))
     rows += [
         ("User", _models([record.user_model for record in records], args.user_model)),
         ("Seed", str(args.seed)),

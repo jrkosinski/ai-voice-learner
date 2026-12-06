@@ -116,7 +116,7 @@ def system_prompt(voice: Voice) -> str:
     ]
     if not parts:
         return ""
-    sections = "\n\n".join(_tagged(tag, text) for tag, text in parts)
+    sections = "\n\n".join(tagged(tag, text) for tag, text in parts)
     return f"{INTRODUCTION}\n\n{sections}\n"
 
 
@@ -140,7 +140,7 @@ def draft_into(
         if expected is not None:
             raise WritingError(f"{document} exists; drafting into it would lose what's there")
         _refuse_baseline(workspace, document)
-    prompt = DRAFT.format(request=_tagged("request", request.strip()))
+    prompt = DRAFT.format(request=tagged("request", request.strip()))
     return _write(
         workspace,
         document,
@@ -173,7 +173,7 @@ def rewrite_in_place(
         raise WritingError(f"{document} has nothing to rewrite")
     if not replace:
         _refuse_baseline(workspace, document)
-    prompt = REWRITE.format(text=_tagged("text", original.strip()))
+    prompt = rewrite_prompt(original)
     return _write(
         workspace,
         document,
@@ -233,11 +233,11 @@ def _cut_pass(
         )
         found = (
             "\nPlain code found these, which the edit has to fix:\n\n"
-            + _tagged("found", lines)
+            + tagged("found", lines)
             + "\n"
         )
     keep = KEEP if kind is Kind.REWRITE else ""
-    prompt = CUT.format(keep=keep, found=found, draft=_tagged("draft", draft))
+    prompt = CUT.format(keep=keep, found=found, draft=tagged("draft", draft))
     try:
         completion = model.complete(system=system, prompt=prompt)
     except ModelError as error:
@@ -259,7 +259,12 @@ def _is_cut(draft: str, edited: str) -> bool:
     return kept >= len(after) * CUT_SIMILARITY
 
 
-def _tagged(tag: str, text: str) -> str:
+def rewrite_prompt(text: str) -> str:
+    """What a rewrite asks the model, for the text given; the voice is in the system prompt."""
+    return REWRITE.format(text=tagged("text", text.strip()))
+
+
+def tagged(tag: str, text: str) -> str:
     """Wrap text in a tag whose closing form the text doesn't contain."""
     name, number = tag, 1
     while f"</{name}>" in text or f"<{name}>" in text:

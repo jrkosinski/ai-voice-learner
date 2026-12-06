@@ -13,11 +13,21 @@ etc... The user judges what the agent wrote against its preference and, when it 
 rewrites it to suit. The cost is the edit distance between the agent's text and the user's, in
 tokens. A lower cost means the user had less to change.
 
-There are two agents. `Cold` is the model's answer to PRELUDE's task prompt, the baseline.
-`InVoice` takes a cold answer from the same model and rewrites it in a voice with
-`rewrite_in_place`, the package's own verb, cut pass included, with the model and effort the
-voice's settings name. The two differ only by the rewrite. The learner will plug into each agent's
-`learn`, which the loop calls with the user's edit after every message.
+There are three agents, and each of the others differs from `Cold` only by a rewrite:
+
+- `Cold` is the model's answer to PRELUDE's task prompt, the baseline
+- `InVoice` rewrites a cold answer in a voice with `rewrite_in_place`, the package's own verb, cut
+  pass included, with the model and effort the voice's settings name
+- `Samples` rewrites a cold answer after samples of the user's own writing: the latest texts that
+  user revised earlier in the run. It asks for the rewrite with `rewrite_prompt`, as
+  `rewrite_in_place` does, with the samples in place of a voice, and the model and effort a voice
+  that names none gets. It's the comparison the project's claim rests on, that edits teach more
+  than samples. A user's first answer goes cold, with no samples to go on; the summary counts the
+  answers rewritten
+
+The user is the article's source: each source's user is one person, as the package keeps one voice
+per person. The learner will plug into each agent's `learn`, which the loop calls with the user's
+edit after every message.
 
 ```sh
 uv run --group eval python eval/run_prelude.py --task summarization --count 200 --seed 0 \
@@ -25,6 +35,9 @@ uv run --group eval python eval/run_prelude.py --task summarization --count 200 
 
 uv run --group eval python eval/run_prelude.py --task email --voice examples/voices/default \
     --out runs/email-voice-0.jsonl
+
+uv run --group eval python eval/run_prelude.py --task email --samples \
+    --out runs/email-samples-0.jsonl
 ```
 
 Each message's record goes into `--out` as one line of JSON as soon as it's done: the source, the
@@ -43,18 +56,19 @@ the same article.
 task's sources and stops, calling no model.
 
 Every message takes one call to the writer for the cold answer, up to two more for a voice (the
-rewrite and the cut pass), and one or two to the user. The models need Anthropic credentials, as the
-package's do. A first run downloads every source whole before it draws its sample; the Elsevier
-corpus is a zip of about a gigabyte, kept in `~/.cache/ai-voice-learner/`.
+rewrite and the cut pass) or one for samples, and one or two to the user. The models need Anthropic
+credentials, as the package's do. A first run downloads every source whole before it draws its
+sample; the Elsevier corpus is a zip of about a gigabyte, kept in `~/.cache/ai-voice-learner/`.
 
 ### In GitHub Actions
 
 The Eval workflow runs the benchmark from the Actions tab, by hand only. Its form takes the task (or
-both, as two jobs), a voice folder in the repo, the count (20 unless changed), the seed and the
-models. The records go up as an artifact, `prelude-<task>`, without their articles, since artifacts
-on a public repo are public; each record has the article's row and a fingerprint of it instead. The
-summary goes on the run's page, even for a run that breaks off. The data sets are cached after the
-first run of each task, and read from the cache with the Hugging Face Hub switched off.
+both, as two jobs), a voice folder in the repo or samples, the count (20 unless changed), the seed
+and the models. The records go up as an artifact, `prelude-<task>`, without their articles, since
+artifacts on a public repo are public; each record has the article's row and a fingerprint of it
+instead. The summary goes on the run's page, even for a run that breaks off. The data sets are
+cached after the first run of each task, and read from the cache with the Hugging Face Hub switched
+off.
 
 It needs the `eval` environment, with a rule that only main may deploy to it, and the Anthropic key
 as its secret. Without the rule, a workflow changed on any branch of the repo could name the
@@ -80,6 +94,11 @@ it runs this way.
 The tasks' prompts, the users' preferences, the sources and the sampling procedure are PRELUDE's.
 These differ:
 
+- **The latest samples.** PRELUDE's in-context baselines showed the five past examples most like
+  the article, by embedding. `Samples` shows the user's latest five
+- **The user is known.** PRELUDE's agents had to work out which user an article went to. Here
+  `Samples`, and the learner after it, keep each source's user apart. `Cold` has no use for it.
+  CIPHER needs the same knowledge for a fair comparison
 - **Claude plays the user**, Claude Opus 5.5 unless `--user-model` names another. PRELUDE used
   GPT-4 for the user and the agent. The numbers here don't compare with the paper's; CIPHER gets
   rerun under this user for the comparison

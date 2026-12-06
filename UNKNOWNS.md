@@ -2,6 +2,15 @@
 
 What's open, newest first, dated.
 
+## 2026-12-06
+
+- **A rewrite may hold back from what PRELUDE's users want.** The rewrite keeps the text's facts,
+  the order of its points and its Markdown structure, and several users want a different form:
+  bullet points, questions and answers, a tweet. A voice or samples that call for that form pull
+  against the instruction
+- **The samples are revisions.** A user's samples are texts they rewrote from the agent's draft,
+  which may sit closer to the draft than what they'd write from nothing
+
 ## 2026-12-05
 
 - **The PRELUDE eval hasn't run.** There are no Anthropic credentials on this machine yet, and the
