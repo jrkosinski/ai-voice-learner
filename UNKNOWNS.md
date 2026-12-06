@@ -4,6 +4,16 @@ What's open, newest first, dated.
 
 ## 2026-12-06
 
+- **About half the mined pairs are voice edits.** A spot-check of ten from the first run of the
+  miner found about half swap or cut words for how they read; the rest swap content words, which
+  code can't tell from style. A model judging each pair would sort them, once there's a key on the
+  machine that holds the set
+- **The curated pairs taught the example voice.** The example voice's rules graduated from the same
+  curated pairs the past-edits set holds out for testing. Scoring the example voice on them would
+  score it on its own lessons; a voice learned from the training pairs alone can be scored on them
+- **The past-edits set is on one machine.** It lives outside every repo, with no backup; the miner
+  makes it again from the history
+
 - **A rewrite may hold back from what PRELUDE's users want.** The rewrite keeps the text's facts,
   the order of its points and its Markdown structure, and several users want a different form:
   bullet points, questions and answers, a tweet. A voice or samples that call for that form pull
