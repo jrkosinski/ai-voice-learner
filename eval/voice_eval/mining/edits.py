@@ -16,22 +16,17 @@ why it was dropped: added, cut, moved, rewritten, grown, or a fact.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+
+from voice_learner.core.hunks import paragraphs as core_paragraphs
 
 # How alike a paragraph's words must stay to count as the same paragraph, edited.
 MIN_SIMILARITY = 0.5
 # How many more words an edit may add than it removes: a swap adds about what it takes away.
 GROWTH = 2
 
-FENCE = re.compile(r"\s*(`{3,}|~{3,})")
-QUOTE = re.compile(r"\s*(?:>\s?)+")
-ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+")
-HEADING = re.compile(r"\s*#{1,6}(?:\s|$)")
-UNDERLINE = re.compile(r"\s*(?:=+|-+)\s*")
-DELIMITER = re.compile(r"\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*")
 # A task list's box, ticked or not, split into words.
 CHECKBOX = frozenset({"[", "]", "[x]", "[]"})
 # Words that start sentences without being names.
@@ -72,62 +67,8 @@ class Changes:
 
 
 def paragraphs(text: str) -> list[str]:
-    """The text's prose paragraphs, each on one line, in order."""
-    found: list[str] = []
-    current: list[str] = []
-    closing: str | None = (
-        None  # what ends the block being skipped: a fence, a comment, front matter
-    )
-    table = False
-
-    def close() -> None:
-        if current:
-            found.append(" ".join(current))
-            current.clear()
-
-    lines = text.splitlines()
-    if lines and lines[0].strip() == "---":
-        closing = "front matter"
-    for number, raw in enumerate(lines):
-        line = QUOTE.sub("", raw, count=1) if QUOTE.match(raw) else raw
-        stripped = line.strip()
-        if closing is not None:
-            if number > 0 and _closes(closing, stripped):
-                closing = None
-            continue
-        if table:
-            table = bool(stripped)
-            continue
-        opened = FENCE.match(line)
-        if opened:
-            close()
-            closing = opened.group(1)
-            continue
-        if stripped.startswith("<!--"):
-            close()
-            if "-->" not in stripped:
-                closing = "comment"
-            continue
-        if current and UNDERLINE.fullmatch(line):
-            current.clear()
-            continue
-        if current and DELIMITER.fullmatch(line):
-            current.clear()
-            table = True
-            continue
-        if not stripped or HEADING.match(line) or stripped.startswith("|"):
-            close()
-            continue
-        if set(stripped) <= set("-*_ "):
-            close()
-            continue
-        item = ITEM.match(line)
-        if item:
-            close()
-            stripped = line[item.end() :].strip()
-        current.append(stripped)
-    close()
-    return found
+    """The text's prose paragraphs, as the package splits them, headings left out."""
+    return core_paragraphs(text, headings=False)
 
 
 def changes(before: str, after: str) -> Changes:
@@ -239,17 +180,6 @@ def _starts(words: Sequence[str], index: int) -> bool:
     if index == 0:
         return True
     return words[index - 1].rstrip("\"')]*_\u201d\u2019").endswith((".", "!", "?"))
-
-
-def _closes(closing: str, stripped: str) -> bool:
-    if closing == "front matter":
-        return stripped in ("---", "...")
-    if closing == "comment":
-        return "-->" in stripped
-    opened = FENCE.match(stripped)
-    if opened is None:
-        return False
-    return opened.group(1)[0] == closing[0] and len(opened.group(1)) >= len(closing)
 
 
 def _similarity(first: str, second: str) -> float:

@@ -53,3 +53,8 @@ class MemoryWorkspace:
             )
         self.documents[document] = baseline.text
         self.baselines[document] = baseline
+
+    def keep_baseline(self, document: str, baseline: Baseline) -> None:
+        """Keep a new baseline for the document, leaving the document alone."""
+        self.check(document)
+        self.baselines[document] = baseline

@@ -75,3 +75,9 @@ def test_a_rewrite_runs_in_memory() -> None:
     written = workspace.baseline("a.md")
     assert written is not None
     assert written.source == "Mine.\n"
+
+
+def test_a_baseline_is_kept_alone_without_touching_the_document() -> None:
+    workspace = MemoryWorkspace({"a.md": "Mine.\n"})
+    workspace.keep_baseline("a.md", baseline("Mine.\n"))
+    assert (workspace.read("a.md"), workspace.baseline("a.md")) == ("Mine.\n", baseline("Mine.\n"))

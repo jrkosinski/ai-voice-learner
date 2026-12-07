@@ -84,3 +84,7 @@ class FakeWorkspace:
             raise WritingError(f"{document} changed while the model was answering")
         self.files[document] = baseline.text
         self.baselines[document] = baseline
+
+    def keep_baseline(self, document: str, baseline: Baseline) -> None:
+        """Keep a new baseline, leaving the document alone."""
+        self.baselines[document] = baseline
