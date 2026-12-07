@@ -135,8 +135,9 @@ The proof is a measured eval: how much less a person edits a draft rewritten in 
 first data set is PRELUDE's benchmark, where a model plays users with hidden preferences and edits
 what an agent writes. `eval/` runs it against the model's cold answer, that answer rewritten in a
 voice, or rewritten after samples of the user's own writing, on a machine or by hand from the
-Actions tab. No numbers yet. `eval/README.md` says how to run it and where it departs from the
-paper.
+Actions tab. A second set mines a writer's own edits from a repo's history; it stays private, and
+only its numbers will be published. No numbers yet. `eval/README.md` says how to run it and where it
+departs from the paper.
 
 ## Development
 
