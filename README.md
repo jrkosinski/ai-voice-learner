@@ -50,12 +50,36 @@ A voice is a folder of files a person can read and edit:
 - `pairs.jsonl`: every pair (layer 1)
 - `voice.toml`: settings
 
-Every file is optional. The Markdown files are the source of truth, and the system writes into
-them in one place only: a fenced `voice` block under a section, holding TOML with its data about
-that rule or claim (pinned, a check plain code can run, the evidence for and against). Saving
-rewrites that block and leaves every other byte alone, and it refuses if the file changed since it
-was read; an edit a person made in the meantime wins. A read-only file is left alone.
-`docs/decisions/0006` says why.
+Every file is optional. The Markdown files are the source of truth, and the system writes into them
+in one place only: a fenced `voice` block under a section, holding TOML with its data about that
+rule or claim (pinned, what it bans, the evidence for and against). Saving rewrites that block in a
+fixed form, comments in it gone, and leaves every other byte alone, and it refuses if the file
+changed since it was read; an edit a person made in the meantime wins. A read-only file is left
+alone. `docs/decisions/0006` says why.
+
+A rule bans things with `[[banned]]` entries in its block:
+
+```toml
+[[banned]]
+word = "whilst"
+alternatives = ["while"]
+
+[[banned]]
+pattern = ",\\s+so\\b"
+description = "a comma, then so and what follows from it"
+alternatives = ["end the sentence at the comma", "a semicolon"]
+
+[[banned]]
+description = "carry as a verb, standing in for a plainer one"
+examples = ["each project folder carries a README", "the heading carries the stakes"]
+alternatives = ["has", "holds", "includes"]
+```
+
+An entry is a word or phrase (`word`, one form or a list of them), a pattern (`pattern`, a regular
+expression, with an optional `description` of what it matches), or a loose pattern: a `description`
+and at least one of its `examples`, for a speech pattern too loose for a regular expression.
+`alternatives` are what the voice says instead, one or many, as text or a list; they're optional. A
+rule's `pinned` and `evidence` go before its first entry. `docs/decisions/0014` says why.
 
 `examples/voices/default/` is my own default voice, the rules learned from my edits, with the
 examples that came from work rewritten.
@@ -114,20 +138,21 @@ before the model is asked. `docs/decisions/0008` says why.
 
 ## Checks and the Cut Pass
 
-`check(voice, text)` runs the rules' declared checks in plain code and returns each place a text
-breaks one, with the rule, the line and what it found. Words are found whole and in any case, and
-a phrase across any spacing; patterns are regular expressions. Only prose is checked: fenced code,
-code spans, link targets, URLs and HTML are skipped. A code block marked by its indent alone is
-checked as prose.
+`check(voice, text)` finds the banned words, phrases and patterns in a text with plain code, and
+returns each place with the rule, the line, what it found and the alternatives. Words are found
+whole and in any case, and a phrase across any spacing; patterns are regular expressions. Only prose
+is checked: fenced code, code spans, link targets, URLs and HTML are skipped. A code block marked by
+its indent alone is checked as prose.
 
 After every draft or rewrite, a second model call only cuts. It gets the draft back with what the
-checks found and is told to cut, or make the smallest change that brings a sentence within the
-rules, and to add nothing; a rewrite's cut is also told to keep every fact the person's text held.
-The rules no check covers are the model's to judge. A cut more than a tenth longer than the draft,
-or with fewer than half its words from it, is thrown away, and so is a cut pass that fails: the
-draft goes in. A voice with nothing in it yet skips the pass, and a voice can switch it off with
-`cut_pass = false` under `[writing]` in its `voice.toml`. What the checks find in the text written
-comes back with it. `docs/decisions/0009` says why.
+checks found and what the voice says instead, and the loose patterns code can't find, with their
+examples, and is told to cut, or make the smallest change that brings a sentence within the rules,
+and to add nothing; a rewrite's cut is also told to keep every fact the person's text held. The
+rules nothing bans are the model's to judge. A cut more than a tenth longer than the draft, or with
+fewer than half its words from it, is thrown away, and so is a cut pass that fails: the draft goes
+in. A voice with nothing in it yet skips the pass, and a voice can switch it off with `cut_pass =
+false` under `[writing]` in its `voice.toml`. What the checks find in the text written comes back
+with it. `docs/decisions/0009` says why.
 
 ## The Eval
 

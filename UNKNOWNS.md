@@ -2,6 +2,14 @@
 
 What's open, newest first, dated.
 
+## 2026-12-07
+
+- **A loose pattern is only as good as the model's reading of it.** The cut pass looks for it from
+  its description and examples; how often it finds one, and how often it finds one that isn't
+  there, shows on the first live runs. A voice with the cut pass off never looks for it
+- **Alternatives are written by hand for now.** The learner can fill them from the edits: a word
+  swapped for the same word across several edits is a banned word with its alternative
+
 ## 2026-12-06
 
 - **About half the mined pairs are voice edits.** A spot-check of ten from the first run of the

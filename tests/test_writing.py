@@ -15,7 +15,7 @@ from voice_learner.core.baselines import (
     baseline_to_json,
 )
 from voice_learner.core.checks import Finding
-from voice_learner.core.documents import Check, RuleData, parse_essence, parse_rules
+from voice_learner.core.documents import Banned, RuleData, parse_essence, parse_rules
 from voice_learner.core.voice import Settings, Voice
 from voice_learner.core.writing import (
     CUT_LIMIT,
@@ -40,7 +40,9 @@ How it reads.
 Say the thing.
 
 ```voice
-check = { words = ["genuinely"] }
+[[banned]]
+word = "genuinely"
+alternatives = ["truly"]
 ```
 
 ## 2. Contractions
@@ -102,7 +104,7 @@ def test_rules_with_data_added_read_the_same_to_the_model() -> None:
     voice = make_voice()
     with_more = Voice(
         settings=voice.settings,
-        rules=voice.rules.with_data("Contractions", RuleData(check=Check(words=("cannot",)))),
+        rules=voice.rules.with_data("Contractions", RuleData(banned=(Banned(words=("cannot",)),))),
         essence=voice.essence,
         examples=voice.examples,
     )
@@ -515,7 +517,9 @@ CHECKED = """\
 ## Banned Words
 
 ```voice
-check = { words = ["genuinely"] }
+[[banned]]
+word = "genuinely"
+alternatives = ["truly"]
 ```
 """
 
@@ -538,6 +542,8 @@ def test_the_cut_pass_runs_after_the_draft_and_its_text_is_written() -> None:
     assert "line 1" in prompt
     assert "'Banned Words'" in prompt
     assert "uses 'genuinely'" in prompt
+    assert 'found "genuinely"' in prompt
+    assert 'instead: "truly"' in prompt
     assert workspace.files["a.md"] == "It is ready.\n"
     assert written.cut is True
     assert written.findings == ()
@@ -582,7 +588,13 @@ def test_a_voice_can_switch_the_cut_pass_off() -> None:
     assert len(model.calls) == 1
     assert written.cut is None
     assert written.findings == (
-        Finding(rule="Banned Words", line=1, found="genuinely", reason="uses 'genuinely'"),
+        Finding(
+            rule="Banned Words",
+            line=1,
+            found="genuinely",
+            reason="uses 'genuinely'",
+            alternatives=("truly",),
+        ),
     )
 
 
@@ -782,3 +794,50 @@ def test_the_rewrite_prompt_is_what_a_rewrite_asks() -> None:
 def test_a_tag_is_renamed_when_the_text_holds_it() -> None:
     assert tagged("note", "plain") == "<note>\nplain\n</note>"
     assert tagged("note", "has </note> in it").startswith("<note-2>\n")
+
+
+LOOSE = """\
+## Framing
+
+```voice
+[[banned]]
+description = "a trailing 'X, not Y'"
+examples = ["measured, not assumed", "written, not guessed"]
+alternatives = ["say what it is and stop"]
+```
+"""
+
+
+def test_the_cut_pass_is_told_the_loose_patterns_code_cant_find() -> None:
+    model = FakeModel(answers=["It was measured.", "It was measured."])
+    draft_into(
+        "a.md",
+        "a status",
+        voice=make_voice(LOOSE, cut_pass=True),
+        model=model,
+        workspace=FakeWorkspace(),
+        now=WHEN,
+    )
+    prompt = model.calls[1][1]
+    assert "a trailing 'X, not Y'" in prompt
+    assert '"measured, not assumed", "written, not guessed"' in prompt
+    assert 'instead: "say what it is and stop"' in prompt
+    assert "a trailing" not in model.calls[0][0]
+
+
+def test_text_put_in_the_cut_prompt_stays_one_quoted_item_each() -> None:
+    rules = (
+        "## Framing\n\n```voice\n[[banned]]\n"
+        'description = "two\\nlines"\nexamples = [\'say "so" here\', "x"]\n```\n'
+    )
+    model = FakeModel(answers=["Text.", "Text."])
+    draft_into(
+        "a.md",
+        "x",
+        voice=make_voice(rules, cut_pass=True),
+        model=model,
+        workspace=FakeWorkspace(),
+        now=WHEN,
+    )
+    prompt = model.calls[1][1]
+    assert 'two lines, as in "say \\"so\\" here", "x"' in prompt

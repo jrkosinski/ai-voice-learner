@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from voice_learner.adapters.voice_folder import VoiceFolder
-from voice_learner.core.documents import Check
+from voice_learner.core.documents import Banned
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "voices" / "default"
 
@@ -42,21 +42,28 @@ def test_the_example_voice_writes_back_exactly() -> None:
     assert VoiceFolder(EXAMPLE).load().rules.render() == text
 
 
-def test_the_banned_words_rule_has_a_check() -> None:
-    check = VoiceFolder(EXAMPLE).load().rules.section("Banned Words").data.check
-    assert isinstance(check, Check)
-    assert "load-bearing" in check.words
+def banned(rule: str) -> tuple[Banned, ...]:
+    return VoiceFolder(EXAMPLE).load().rules.section(rule).data.banned
 
 
-def em_dash_check() -> Check:
-    check = VoiceFolder(EXAMPLE).load().rules.section("No em-dashes").data.check
-    assert isinstance(check, Check)
-    return check
+def test_the_banned_words_rule_bans_words_patterns_and_loose_patterns_with_alternatives() -> None:
+    entries = banned("Banned Words")
+    words = {word: entry.alternatives for entry in entries for word in entry.words}
+    assert words["load-bearing"] == ()
+    assert words["whilst"] == ("while",)
+    assert {entry.kind for entry in entries} == {"word", "pattern", "loose"}
+    loose = [entry for entry in entries if entry.kind == "loose"]
+    assert all(entry.description and entry.examples for entry in loose)
+    assert any("has" in entry.alternatives for entry in loose)
+
+
+def em_dash_patterns() -> list[str]:
+    return [entry.pattern for entry in banned("No em-dashes") if entry.pattern is not None]
 
 
 @pytest.mark.parametrize("text", ["a \u2014 b", "a -- b", "a--b", "a --- b", "a---b"])
 def test_the_em_dash_check_catches_a_dash_in_prose(text: str) -> None:
-    assert any(re.search(pattern, text) for pattern in em_dash_check().patterns)
+    assert any(re.search(pattern, text) for pattern in em_dash_patterns())
 
 
 @pytest.mark.parametrize(
@@ -70,7 +77,7 @@ def test_the_em_dash_check_catches_a_dash_in_prose(text: str) -> None:
     ids=["a command-line flag", "a horizontal rule", "front matter", "a hyphen"],
 )
 def test_the_em_dash_check_leaves_what_the_rule_allows(text: str) -> None:
-    assert not any(re.search(pattern, text) for pattern in em_dash_check().patterns)
+    assert not any(re.search(pattern, text) for pattern in em_dash_patterns())
 
 
 def test_phrases_are_found_however_they_are_written() -> None:

@@ -10,10 +10,10 @@ starts a section, and its title (a leading `N.` aside) names it; two sections ca
 Headings inside fenced code don't count.
 
 The system's data about a section lives in one fenced code block with the info string `voice`, its
-opening fence at the start of a line, holding TOML: for a rule, `pinned`, a `check` (words and
-patterns plain code can test for) and `evidence` (the pairs for and against); for a claim, `pinned`
-and the rules it `unifies`. A key it doesn't know, or a value of the wrong kind, is refused with the
-section's title.
+opening fence at the start of a line, holding TOML: for a rule, `pinned`, `evidence` (the pairs for
+and against) and its `[[banned]]` entries (decision 0014 replaced the `check` this first had); for a
+claim, `pinned` and the rules it `unifies`. A key it doesn't know, or a value of the wrong kind, is
+refused with the section's title.
 
 A document keeps each section's text exactly as read. New data for a section rewrites only its
 block: the lines inside, keeping the fences as written; a new block at the end of the section if

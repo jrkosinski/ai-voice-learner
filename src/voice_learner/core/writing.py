@@ -7,8 +7,9 @@ wrote goes into the document, and a baseline of it is kept for learning to diff 
 against.
 
 After the draft, unless the voice switches it off, a second pass only cuts: the model gets the
-draft back with what the declared checks found in it, and is told to cut, or make the smallest
-change that brings a sentence within the rules, and add nothing. A rewrite's cut is also told to
+draft back with what the declared checks found in it and what the voice says instead, and the
+loose patterns code can't find, and is told to cut, or make the smallest change that brings a
+sentence within the rules, and add nothing. A rewrite's cut is also told to
 keep every fact the person's text held. A cut that comes back more than a tenth longer than the
 draft added something; one with fewer than half its words from the draft isn't an edit of it.
 Either is thrown away, and so is a cut pass that fails: the draft goes in. A voice with no rules,
@@ -24,6 +25,7 @@ keeps the person's original in its baseline, and their line endings in the text.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -208,7 +210,7 @@ def _write(
     usage, cut = written.usage, None
     findings = check(voice, written.text.strip())
     if voice.settings.cut_pass and (system or findings):
-        edit, cut_usage = _cut_pass(written.text.strip(), findings, kind, model, system)
+        edit, cut_usage = _cut_pass(written.text.strip(), findings, voice, kind, model, system)
         usage += cut_usage
         cut = edit is not None
         written = edit if edit is not None else written
@@ -222,18 +224,36 @@ def _write(
 
 
 def _cut_pass(
-    draft: str, findings: list[Finding], kind: Kind, model: Model, system: str
+    draft: str, findings: list[Finding], voice: Voice, kind: Kind, model: Model, system: str
 ) -> tuple[Completion | None, Usage]:
-    """Ask the model to cut the draft to the rules: its edit, or None to keep the draft."""
+    """Ask the model to cut the draft to the rules: its edit, or None to keep the draft.
+
+    The prompt names what plain code found, with what the voice says instead, and the loose
+    patterns code can't find, with their examples, for the model to look for.
+    """
     found = ""
     if findings:
         lines = "\n".join(
-            f"- line {finding.line}, rule {finding.rule!r}: {finding.reason}"
+            f"- line {finding.line}, rule {finding.rule!r}: found {_quoted((finding.found,))}, "
+            f"{_line(finding.reason)}" + _instead(finding.alternatives)
             for finding in findings
         )
         found = (
             "\nPlain code found these, which the edit has to fix:\n\n"
             + tagged("found", lines)
+            + "\n"
+        )
+    loose = [
+        f"- rule {section.title!r}: {_line(entry.description or '')}, as in "
+        f"{_quoted(entry.examples)}" + _instead(entry.alternatives)
+        for section in voice.rules.sections
+        for entry in section.data.banned
+        if entry.kind == "loose"
+    ]
+    if loose:
+        found += (
+            "\nCode can't find these; look for them in the draft, and fix any there:\n\n"
+            + tagged("look-for", "\n".join(loose))
             + "\n"
         )
     keep = KEEP if kind is Kind.REWRITE else ""
@@ -245,6 +265,20 @@ def _cut_pass(
     if not _is_cut(draft, completion.text.strip()):
         return None, completion.usage
     return completion, completion.usage
+
+
+def _quoted(texts: tuple[str, ...]) -> str:
+    """Each text in double quotes, a quote or a line break inside one escaped."""
+    return ", ".join(json.dumps(text, ensure_ascii=False) for text in texts)
+
+
+def _line(text: str) -> str:
+    """The text on one line."""
+    return " ".join(text.split())
+
+
+def _instead(alternatives: tuple[str, ...]) -> str:
+    return f"; instead: {_quoted(alternatives)}" if alternatives else ""
 
 
 def _is_cut(draft: str, edited: str) -> bool:
