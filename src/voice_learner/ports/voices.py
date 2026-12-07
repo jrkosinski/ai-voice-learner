@@ -7,14 +7,20 @@ from typing import Protocol
 from voice_learner.core.documents import ClaimData, Document, RuleData
 from voice_learner.core.voice import Voice
 from voice_learner.ports.pairs import PairLog
+from voice_learner.ports.questions import QuestionLog
 
 
 class VoiceStore(Protocol):
-    """One voice's files: loaded whole, saved a document at a time, its pairs appended."""
+    """One voice's files: loaded whole, saved a document at a time, its records appended."""
 
     @property
     def pairs(self) -> PairLog:
         """The voice's pairs, layer 1."""
+        ...
+
+    @property
+    def questions(self) -> QuestionLog:
+        """The questions the voice asked about edits, and their answers."""
         ...
 
     def load(self) -> Voice:

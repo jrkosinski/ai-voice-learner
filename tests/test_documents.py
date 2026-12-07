@@ -518,3 +518,59 @@ def test_a_rules_own_keys_after_a_banned_entry_say_where_they_go() -> None:
     text = '## A\n\n```voice\n[[banned]]\nword = "whilst"\npinned = true\n```\n'
     with pytest.raises(VoiceFormatError, match="before the first"):
         parse_rules(text)
+
+
+def test_a_new_section_goes_at_the_end_numbered_after_the_last() -> None:
+    rules = parse_rules(RULES)
+    added = rules.with_section("Lead With the Answer", "Lead with it.\n\nStated today.", RuleData())
+    assert (
+        added.render() == RULES + "\n## 3. Lead With the Answer\n\nLead with it.\n\nStated today.\n"
+    )
+    assert added.source == rules.source
+    assert [section.title for section in added.sections][-1] == "Lead With the Answer"
+    assert added.sections[-1].number == 3
+
+
+def test_a_new_section_in_unnumbered_rules_has_no_number() -> None:
+    rules = parse_rules("## Plain\n\nSay it.")
+    added = rules.with_section("Short", "Keep it short.", RuleData())
+    assert added.render() == "## Plain\n\nSay it.\n\n## Short\n\nKeep it short.\n"
+    assert added.sections[-1].number is None
+
+
+def test_a_new_section_starts_an_empty_document_and_keeps_its_line_endings() -> None:
+    assert parse_rules("").with_section("A", "Text.", RuleData()).render() == "## A\n\nText.\n"
+    crlf = parse_rules("## 1. A\r\n\r\nText.\r\n")
+    added = crlf.with_section("B", "One.\nTwo.", RuleData())
+    assert added.render() == "## 1. A\r\n\r\nText.\r\n\r\n## 2. B\r\n\r\nOne.\r\nTwo.\r\n"
+
+
+def test_a_new_section_takes_its_data_in_a_voice_block() -> None:
+    data = RuleData(banned=(Banned(words=("leverage",), alternatives=("use",)),))
+    added = parse_rules("").with_section("No Leverage", "Say use.", data)
+    assert added.render() == (
+        '## No Leverage\n\nSay use.\n\n```voice\n[[banned]]\nword = "leverage"\n'
+        'alternatives = ["use"]\n```\n'
+    )
+    assert parse_rules(added.render()).section("No Leverage").data == data
+
+
+@pytest.mark.parametrize(
+    ("title", "body"),
+    [
+        ("Fewer Words", "Taken."),
+        ("", "No title."),
+        ("Two\nLines", "Text."),
+        ("Ends in hashes ##", "Text."),
+        ("A", "Text.\n\n## B\n\nA second section."),
+        ("A", "```\nunclosed code"),
+    ],
+)
+def test_a_new_section_that_wouldnt_read_back_as_itself_is_refused(title: str, body: str) -> None:
+    with pytest.raises(ValueError, match="section"):
+        parse_rules(RULES).with_section(title, body, RuleData())
+
+
+def test_rules_ending_inside_open_code_take_no_new_section() -> None:
+    with pytest.raises(ValueError, match="section"):
+        parse_rules("## A\n\n```\ncode never closed\n").with_section("B", "Text.", RuleData())

@@ -4,6 +4,21 @@ What's open, newest first, dated.
 
 ## 2026-12-07
 
+- **How well the model reads a reason is untried at scale.** Five reasons were read live, and four
+  came back as meant. "The board likes it this way", read twice, was unclear once and a rule for
+  board papers the next: a reason on the line between the two can go either way. How often a one-off is
+  read as a rule, or a rule as a note, shows once people give reasons with real edits
+- **A stated rule is worded by the model.** It's asked to keep the person's words as far as they
+  go; how close it stays shows in the rules it writes
+- **An edit that breaks a rule always asks.** One that quotes a banned word, or writes about it,
+  asks every time; whether that's too often shows in use
+- **Nothing shows the questions yet.** They wait in `questions.jsonl`, and their pairs with them,
+  until the CLI or another surface shows them and takes the answers
+- **A rule has no scope.** "In board papers" is written into the rule's text; drafting applies
+  every rule to every document
+- **An answer against a rule only counts.** The rule keeps banning what it banned, and the next
+  edit like it asks again, until consolidation narrows or retires a rule that keeps losing
+
 - **A long eval may reach the subscription's usage limit.** How many messages a limit allows, at
   Opus and medium effort, shows on the first runs; a run that reaches it stops after three failures
   in a row and keeps what it finished

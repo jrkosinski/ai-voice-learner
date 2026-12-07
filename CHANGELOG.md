@@ -37,6 +37,12 @@ its GitHub release notes.
   `learned_at`, when a learn last moved it on
 - `rewrite_prompt` and `tagged`: what a rewrite asks the model, and how it marks out a text, for
   code that rewrites with something other than a voice
+- Reasons read: the tags `this-once` and `fact` mark a one-off, and the model reads the words as a
+  one-off, a rule, a note or unclear. A rule stated is added to `WritingStyle.md`; one-offs are
+  recorded and kept from the learner. Switched per voice with `read_reasons` in `voice.toml`
+- Questions: an unclear reason, or an edit with no reason that breaks a rule, files a question in
+  `questions.jsonl`, and its pairs wait for the answer; `answer_question` takes it, and `learnable`
+  gives the pairs the learner learns from
 
 ## [0.0.1] - 2026-12-05
 

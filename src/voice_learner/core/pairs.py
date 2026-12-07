@@ -169,13 +169,18 @@ def _content(pair: Pair) -> dict[str, Any]:
         "after": pair.after,
     }
     if pair.reason is not None:
-        reason: dict[str, Any] = {}
-        if pair.reason.text is not None:
-            reason["text"] = pair.reason.text
-        if pair.reason.tags:
-            reason["tags"] = sorted(pair.reason.tags)
-        content["reason"] = reason
+        content["reason"] = reason_to_record(pair.reason)
     return content
+
+
+def reason_to_record(reason: Reason) -> dict[str, Any]:
+    """A reason in a form JSON can hold: its text, and its tags in order."""
+    record: dict[str, Any] = {}
+    if reason.text is not None:
+        record["text"] = reason.text
+    if reason.tags:
+        record["tags"] = sorted(reason.tags)
+    return record
 
 
 def pair_to_line(pair: Pair) -> str:
@@ -222,7 +227,7 @@ def pair_from_line(line: str) -> Pair:
             channel=channel,
             recorded_at=recorded_at,
             context=_context_from(record.get("context", {})),
-            reason=_reason_from(record.get("reason")),
+            reason=reason_from_record(record.get("reason")),
         )
     except PairFormatError:
         raise
@@ -242,7 +247,8 @@ def _context_from(value: object) -> dict[str, str]:
     return value
 
 
-def _reason_from(value: object) -> Reason | None:
+def reason_from_record(value: object) -> Reason | None:
+    """Read a reason as `reason_to_record` writes it, or None for none."""
     if value is None:
         return None
     if not isinstance(value, dict):
