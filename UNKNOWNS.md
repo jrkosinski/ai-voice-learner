@@ -4,6 +4,18 @@ What's open, newest first, dated.
 
 ## 2026-12-07
 
+- **A long eval may reach the subscription's usage limit.** How many messages a limit allows, at
+  Opus and medium effort, shows on the first runs; a run that reaches it stops after three failures
+  in a row and keeps what it finished
+- **Claude Code adds to every call.** A few hundred tokens of its own in the prompt, and a little
+  on a small model for its housekeeping. A run on the subscription and one on the API see slightly
+  different prompts
+- **Claude Code's error shapes were read from its binary.** How it reports a refusal, a cut-off, a
+  login refused and the usage limit comes from the strings in the release on this machine, not
+  from seeing each happen
+- **Claude Code's flags can change.** The adapter uses `--system-prompt-file`, which its help
+  doesn't list; the workflow pins a release, and a new one may need checking
+
 - **A paragraph is the unit of an edit.** Two edits in one paragraph are one pair, and an edit that
   joins or splits paragraphs is a cut and an addition. Whether the learner needs finer pieces shows
   once it reads the pairs

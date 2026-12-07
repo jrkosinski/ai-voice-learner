@@ -1,8 +1,10 @@
 name: Eval
 
-# PRELUDE's benchmark, run by hand from the Actions tab by someone with write access. Each run is
-# paid for with the key in the eval environment. eval/README.md says what it measures and how to
-# set the environment up; docs/decisions/0011 says why it runs this way.
+# PRELUDE's benchmark, run by hand from the Actions tab by someone with write access. Each run uses
+# the owner's Claude subscription through Claude Code, or an API key, from the eval environment.
+# eval/README.md says what it measures and how to set the environment up; docs/decisions/0011 says
+# why it runs this way, and 0016 why on the subscription.
+
 on:
   workflow_dispatch:
     inputs:
@@ -11,6 +13,11 @@ on:
         type: choice
         options: [summarization, email, both]
         default: summarization
+      backend:
+        description: The Claude subscription through Claude Code, or an API key
+        type: choice
+        options: [subscription, api]
+        default: subscription
       voice:
         description: A voice folder in the repo to rewrite the answers in; empty for cold or samples
         type: string
@@ -45,16 +52,18 @@ jobs:
     runs-on: ubuntu-latest
     # GitHub's limit for a job on a hosted runner; the benchmark step stops short of it.
     timeout-minutes: 360
-    # The Anthropic key is a secret of this environment, which lets only main deploy to it.
+    # The credentials are secrets of this environment, which lets only main deploy to it.
     environment: eval
     strategy:
       fail-fast: false
       matrix:
         task: ${{ fromJSON(inputs.task == 'both' && '["summarization", "email"]' || format('["{0}"]', inputs.task)) }}
     steps:
-      - name: The form asks for one run, and the eval environment has the key
+      - name: The form asks for one run, and the eval environment has its credentials
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          BACKEND: ${{ inputs.backend }}
           VOICE: ${{ inputs.voice }}
           SAMPLES: ${{ inputs.samples }}
         run: |
@@ -62,7 +71,11 @@ jobs:
             echo "::error::A run rewrites in a voice or after samples; this form asks for both."
             exit 1
           fi
-          if [ -z "$ANTHROPIC_API_KEY" ]; then
+          if [ "$BACKEND" = "subscription" ] && [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "::error::The eval environment has no CLAUDE_CODE_OAUTH_TOKEN secret."
+            exit 1
+          fi
+          if [ "$BACKEND" = "api" ] && [ -z "$ANTHROPIC_API_KEY" ]; then
             echo "::error::The eval environment has no ANTHROPIC_API_KEY secret."
             exit 1
           fi
@@ -94,11 +107,17 @@ jobs:
             ~/.cache/huggingface
             ~/.cache/ai-voice-learner
           key: ${{ steps.data.outputs.cache-primary-key }}
+      # Pinned: Dependabot doesn't follow a global npm install. Moved by hand, a week old at least.
+      - name: Install Claude Code
+        if: inputs.backend == 'subscription'
+        run: npm install --global @anthropic-ai/claude-code@2.1.332
       - name: Run the benchmark
         # Twenty minutes short of the job's limit, for the upload after it.
         timeout-minutes: 340
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          BACKEND: ${{ inputs.backend }}
           # The data is on the runner by now; the Hub isn't asked again, and can't rate-limit it.
           HF_HUB_OFFLINE: "1"
           HF_DATASETS_OFFLINE: "1"
@@ -111,7 +130,7 @@ jobs:
           USER_MODEL: ${{ inputs.user-model }}
         run: |
           # Artifacts on a public repo are public: the records leave the articles out.
-          args=(--task "$TASK" --count "$COUNT" --seed "$SEED" --no-articles
+          args=(--task "$TASK" --backend "$BACKEND" --count "$COUNT" --seed "$SEED" --no-articles
             --out "runs/prelude-$TASK.jsonl" --summary "$GITHUB_STEP_SUMMARY")
           if [ -n "$VOICE" ]; then args+=(--voice "$VOICE"); fi
           if [ "$SAMPLES" = "true" ]; then args+=(--samples); fi

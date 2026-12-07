@@ -7,10 +7,12 @@ from typing import Any
 
 import pytest
 
+import fake_claude
 import run_prelude
 from fakes import FakeModel
 from voice_eval.prelude.sources import Source
 from voice_learner.adapters.claude import DEFAULT_MODEL, ClaudeModel
+from voice_learner.adapters.claude_code import ClaudeCodeModel
 from voice_learner.ports.model import Model, ModelRejectedError, ModelUnavailableError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -129,7 +131,7 @@ def test_a_model_that_cant_be_set_up_stops_the_run_before_it_starts(
     assert "no credentials" in capsys.readouterr().err
 
 
-def test_claude_is_the_default_with_its_default_effort(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_api_backend_is_claude_with_its_default_effort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     default = run_prelude.claude(DEFAULT_MODEL)
     other = run_prelude.claude("claude-sonnet-5-5")
@@ -417,3 +419,41 @@ def test_samples_and_a_voice_dont_go_together(
         )
     assert stopped.value.code == 2
     assert "not allowed with" in capsys.readouterr().err
+
+
+def test_the_subscription_is_the_default_and_runs_through_claude_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary = fake_claude.make(tmp_path / "bin")
+    monkeypatch.setenv("VOICE_LEARNER_CLAUDE_CODE", str(binary))
+    summary = tmp_path / "summary.md"
+    args = ["--task", "summarization", "--count", "5", "--out", str(tmp_path / "r.jsonl")]
+    assert run_prelude.main([*args, "--summary", str(summary)], rows=rows) == 0
+    assert len(fake_claude.calls(binary)) >= 10
+    assert "| Backend | subscription |" in summary.read_text()
+
+
+def test_the_api_backend_uses_the_api_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+
+    def api(name: str) -> Model:
+        asked.append(name)
+        return FakeModel(answers=answer, name=name)
+
+    monkeypatch.setitem(run_prelude.BACKENDS, "api", (api, ClaudeModel.from_settings))
+    args = ["--task", "summarization", "--count", "5", "--out", str(tmp_path / "r.jsonl")]
+    assert run_prelude.main([*args, "--backend", "api"], rows=rows) == 0
+    assert asked == [DEFAULT_MODEL, DEFAULT_MODEL]
+
+
+def test_claude_code_is_the_subscriptions_model_with_its_default_effort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VOICE_LEARNER_CLAUDE_CODE", str(fake_claude.make(tmp_path / "bin")))
+    default = run_prelude.claude_code(DEFAULT_MODEL)
+    other = run_prelude.claude_code("claude-sonnet-5-5")
+    assert isinstance(default, ClaudeCodeModel)
+    assert isinstance(other, ClaudeCodeModel)
+    assert (default.effort, other.effort) == ("medium", None)

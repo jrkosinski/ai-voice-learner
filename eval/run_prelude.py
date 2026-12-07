@@ -15,7 +15,8 @@ it again. `--fetch-only` downloads every source of the task and stops, calling n
 
 Claude Opus 5.5 writes the cold answer and plays the user unless `--model` or `--user-model` names
 another. A voice rewrites with the model and effort its settings name, as the package does. The
-models need Anthropic credentials, as the package's do.
+models run on the person's Claude subscription through Claude Code (`--backend subscription`, the
+default), or on an API key (`--backend api`).
 
 The command exits 1 when a run can't start, when every message failed, or when the run stopped
 after failures in a row. `eval/README.md` has what's measured and how it departs from the paper.
@@ -38,6 +39,7 @@ from voice_eval.prelude.sources import Row, Source
 from voice_eval.prelude.tasks import TASKS, Task, sample
 from voice_eval.prelude.user import SimulatedUser
 from voice_learner.adapters.claude import DEFAULT_EFFORT, DEFAULT_MODEL, ClaudeModel
+from voice_learner.adapters.claude_code import ClaudeCodeModel
 from voice_learner.adapters.voice_folder import VoiceFolder
 from voice_learner.core.voice import Settings, Voice
 from voice_learner.ports.model import Model, ModelError, Usage
@@ -47,15 +49,27 @@ SOURCE_ERRORS = (ValueError, OSError, zipfile.BadZipFile, ImportError)
 
 
 def claude(name: str) -> Model:
-    """Claude, by model name, at the package's default effort for its default model."""
+    """Claude on an API key, by model name, at the default effort for the default model."""
     return ClaudeModel(model=name, effort=DEFAULT_EFFORT if name == DEFAULT_MODEL else None)
+
+
+def claude_code(name: str) -> Model:
+    """Claude through Claude Code, on the subscription, at the default model's default effort."""
+    return ClaudeCodeModel(model=name, effort=DEFAULT_EFFORT if name == DEFAULT_MODEL else None)
+
+
+# Each backend's model by name, and a voice's model from its settings.
+BACKENDS: dict[str, tuple[Callable[[str], Model], Callable[[Settings], Model]]] = {
+    "subscription": (claude_code, ClaudeCodeModel.from_settings),
+    "api": (claude, ClaudeModel.from_settings),
+}
 
 
 def main(
     argv: list[str],
     *,
-    model_for: Callable[[str], Model] = claude,
-    voice_model: Callable[[Settings], Model] = ClaudeModel.from_settings,
+    model_for: Callable[[str], Model] | None = None,
+    voice_model: Callable[[Settings], Model] | None = None,
     rows: Callable[[Source], Sequence[Row]] = hub.rows,
 ) -> int:
     """Run the benchmark as `argv` asks. Returns the exit code."""
@@ -70,6 +84,12 @@ def main(
     parser.add_argument("--seed", type=int, default=0, help="the sample's seed (0)")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="the cold answer's model")
     parser.add_argument("--user-model", default=DEFAULT_MODEL, help="the user's model")
+    parser.add_argument(
+        "--backend",
+        choices=sorted(BACKENDS),
+        default="subscription",
+        help="Claude through Claude Code on the subscription, or on an API key (subscription)",
+    )
     parser.add_argument("--out", type=Path, help="the JSON lines file to write")
     parser.add_argument("--summary", type=Path, help="a file to add the summary to, as Markdown")
     parser.add_argument("--no-articles", action="store_true", help="leave articles out of records")
@@ -77,6 +97,8 @@ def main(
     args = parser.parse_args(argv)
 
     task = TASKS[args.task]
+    model_for = model_for or BACKENDS[args.backend][0]
+    voice_model = voice_model or BACKENDS[args.backend][1]
     if args.fetch_only:
         return _fetch(task, rows)
     if args.out is None:
@@ -178,6 +200,7 @@ def markdown(
         rows.append(("Rewriter", _models(rewrites, asked)))
     rows += [
         ("User", _models([record.user_model for record in records], args.user_model)),
+        ("Backend", args.backend),
         ("Seed", str(args.seed)),
         ("Writer's tokens", _tokens(summary.writer)),
         ("User's tokens", _tokens(summary.user)),
