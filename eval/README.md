@@ -60,7 +60,8 @@ rewrite and the cut pass) or one for samples, and one or two to the user. The mo
 person's Claude subscription through Claude Code (`--backend subscription`, the default) and count
 against its usage limit; a long run can reach it. `--backend api` runs them on an API key instead. A
 first run downloads every source whole before it draws its sample; the Elsevier corpus is a zip of
-about a gigabyte, kept in `~/.cache/ai-voice-learner/`.
+about a gigabyte, kept in `~/.cache/ai-voice-learner/` and downloaded with `curl` where it's
+installed: its host turns Python's own requests away.
 
 ### In GitHub Actions
 
