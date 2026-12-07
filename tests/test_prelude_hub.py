@@ -1,8 +1,13 @@
 """Reading PRELUDE's sources: from Hugging Face, and the Elsevier corpus from its zip."""
 
+import io
 import json
+import re
+import shutil
 import sys
 import types
+import urllib.error
+import urllib.request
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -132,6 +137,17 @@ def test_the_elsevier_zip_is_downloaded_once(tmp_path: Path) -> None:
     assert len(fetched) == 1
 
 
+@pytest.fixture(params=["curl", "python"])
+def downloader(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Each test of a download runs with curl, when the machine has it, and with Python's own."""
+    if request.param == "python":
+        monkeypatch.setattr(shutil, "which", lambda _name: None)
+    elif shutil.which("curl") is None:
+        pytest.skip("no curl on this machine")
+    return str(request.param)
+
+
+@pytest.mark.usefixtures("downloader")
 def test_a_download_lands_whole_or_not_at_all(tmp_path: Path) -> None:
     source = tmp_path / "source.bin"
     source.write_bytes(b"data")
@@ -144,6 +160,7 @@ def test_a_download_lands_whole_or_not_at_all(tmp_path: Path) -> None:
     assert sorted(path.name for path in target.parent.iterdir()) == ["file.zip"]
 
 
+@pytest.mark.usefixtures("downloader")
 def test_a_download_leaves_another_downloads_file_alone(tmp_path: Path) -> None:
     source = tmp_path / "source.bin"
     source.write_bytes(b"data")
@@ -154,3 +171,120 @@ def test_a_download_leaves_another_downloads_file_alone(tmp_path: Path) -> None:
     hub.download(source.as_uri(), target)
     assert elsewhere.read_bytes() == b"another run's half"
     assert target.read_bytes() == b"data"
+
+
+def test_a_download_through_python_names_itself(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sent: list[tuple[urllib.request.Request, float]] = []
+
+    def urlopen(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        sent.append((request, timeout))
+        return io.BytesIO(b"data")
+
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    hub.download("https://example.com/corpus.zip", tmp_path / "corpus.zip")
+    assert sent[0][0].get_header("User-agent") == hub.USER_AGENT
+    assert sent[0][1] == hub.TIMEOUT
+    assert (tmp_path / "corpus.zip").read_bytes() == b"data"
+
+
+def fake_curl(folder: Path, code: int, said: bytes) -> str:
+    """A curl that writes what it's given to stderr and fails with the code."""
+    script = folder / "curl"
+    script.write_text(
+        f"#!{sys.executable}\nimport sys\nsys.stderr.buffer.write({said!r})\nsys.exit({code})\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return str(script)
+
+
+@pytest.mark.usefixtures("downloader")
+def test_a_url_with_brackets_is_downloaded_as_it_is(tmp_path: Path) -> None:
+    source = tmp_path / "paper[1].bin"
+    source.write_bytes(b"data")
+    hub.download(f"file://{source}", tmp_path / "cache" / "file.zip")
+    assert (tmp_path / "cache" / "file.zip").read_bytes() == b"data"
+
+
+def test_curl_reads_none_of_the_users_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    if shutil.which("curl") is None:
+        pytest.skip("no curl on this machine")
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".curlrc").write_text(f"output-dir = {tmp_path / 'elsewhere'}\n", encoding="utf-8")
+    for variable in ("CURL_HOME", "XDG_CONFIG_HOME", "HOME"):
+        monkeypatch.setenv(variable, str(home))
+    source = tmp_path / "source.bin"
+    source.write_bytes(b"data")
+    hub.download(source.as_uri(), tmp_path / "cache" / "file.zip")
+    assert (tmp_path / "cache" / "file.zip").read_bytes() == b"data"
+
+
+def test_a_stall_through_curl_is_an_error_with_curls_reason(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    curl = fake_curl(tmp_path, 28, b"curl: (28) Operation too slow.")
+    monkeypatch.setattr(shutil, "which", lambda _name: curl)
+    with pytest.raises(OSError, match=r"couldn't download .* Operation too slow"):
+        hub.download("https://example.com/corpus.zip", tmp_path / "cache" / "corpus.zip")
+    assert list((tmp_path / "cache").iterdir()) == []
+
+
+def test_curls_reason_comes_through_in_bytes_that_arent_text(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    curl = fake_curl(tmp_path, 22, b"curl: (22) " + bytes([255]))
+    monkeypatch.setattr(shutil, "which", lambda _name: curl)
+    with pytest.raises(OSError, match=r"couldn't download .*\(22\)"):
+        hub.download("https://example.com/corpus.zip", tmp_path / "corpus.zip")
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "said"), [(403, "Forbidden", "install curl"), (500, "Error", "Error")]
+)
+def test_a_download_through_python_turned_away_says_why(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int, reason: str, said: str
+) -> None:
+    def urlopen(request: urllib.request.Request, **_kwargs: object) -> io.BytesIO:
+        raise urllib.error.HTTPError(request.full_url, status, reason, {}, None)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    with pytest.raises(OSError, match=said):
+        hub.download("https://example.com/corpus.zip", tmp_path / "corpus.zip")
+
+
+def test_a_corpus_that_isnt_a_whole_zip_is_thrown_away(tmp_path: Path) -> None:
+    whole = corpus(tmp_path / "source.zip").read_bytes()
+    broken = tmp_path / "broken.zip"
+    broken.write_bytes(whole[: len(whole) // 2])
+    fetched: list[str] = []
+    with pytest.raises(OSError, match="whole zip"):
+        hub.rows(CCBY, cache=tmp_path / "cache", fetch=copier(broken, fetched))
+    assert list((tmp_path / "cache").iterdir()) == []
+    rows = hub.rows(CCBY, cache=tmp_path / "cache", fetch=copier(tmp_path / "source.zip", fetched))
+    assert len(rows) == 8
+    assert len(fetched) == 2
+
+
+def test_a_broken_corpus_left_in_the_cache_is_downloaded_again(tmp_path: Path) -> None:
+    corpus(tmp_path / "source.zip")
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / f"{CCBY.name}.zip").write_bytes(b"<html>a challenge page</html>")
+    fetched: list[str] = []
+    rows = hub.rows(CCBY, cache=tmp_path / "cache", fetch=copier(tmp_path / "source.zip", fetched))
+    assert (len(rows), fetched) == (8, [CCBY.where])
+
+
+def test_the_workflow_gives_a_download_longer_than_curl_takes() -> None:
+    workflow = Path(__file__).parents[1] / ".github" / "workflows" / "eval.yml"
+    steps = workflow.read_text(encoding="utf-8").split("\n      - ")
+    step = next(step for step in steps if step.startswith("name: Download the task's sources"))
+    minutes = re.search(r"\n        timeout-minutes: (\d+)\n", step)
+    assert minutes is not None
+    assert int(minutes.group(1)) * 60 > hub.LONGEST

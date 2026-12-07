@@ -94,8 +94,10 @@ jobs:
             ~/.cache/huggingface
             ~/.cache/ai-voice-learner
           key: prelude-data-${{ matrix.task }}-${{ hashFiles('eval/voice_eval/prelude/sources.py', 'eval/voice_eval/prelude/hub.py') }}
+      # Longer than curl's own limit on the Elsevier corpus: when it runs out, curl's error says why.
       - name: Download the task's sources
         if: steps.data.outputs.cache-hit != 'true'
+        timeout-minutes: 150
         env:
           TASK: ${{ matrix.task }}
         run: uv run --frozen --group eval python eval/run_prelude.py --task "$TASK" --fetch-only
