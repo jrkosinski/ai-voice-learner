@@ -1,4 +1,4 @@
-"""A voice on disk: one folder holding its settings, documents and pairs."""
+"""A voice on disk: one folder holding its settings, documents, pairs and questions."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from voice_learner.adapters.pair_file import JsonlPairLog
+from voice_learner.adapters.question_file import JsonlQuestionLog
 from voice_learner.core.documents import (
     ClaimData,
     Document,
@@ -24,6 +25,7 @@ RULES = "WritingStyle.md"
 ESSENCE = "Essence.md"
 EXAMPLES = "EditPatterns.md"
 PAIRS = "pairs.jsonl"
+QUESTIONS = "questions.jsonl"
 
 
 class VoiceFolder:
@@ -42,11 +44,17 @@ class VoiceFolder:
         """Keep the voice in the folder at `path`."""
         self.path = path
         self._pairs = JsonlPairLog(path / PAIRS)
+        self._questions = JsonlQuestionLog(path / QUESTIONS)
 
     @property
     def pairs(self) -> JsonlPairLog:
         """The voice's pairs, in `pairs.jsonl`."""
         return self._pairs
+
+    @property
+    def questions(self) -> JsonlQuestionLog:
+        """The voice's questions and their answers, in `questions.jsonl`."""
+        return self._questions
 
     def load(self) -> Voice:
         """Read the voice, naming the file in any error."""

@@ -1,43 +1,35 @@
 """Learning: a person's edits recorded as pairs, from a drafted file or from two texts."""
 
+import json
 import os
-from dataclasses import dataclass, field
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from fakes import FakeModel, FakeWorkspace
-from voice_learner.adapters.pair_file import JsonlPairLog
+from fakes import FakeModel, FakeVoiceStore, FakeWorkspace, MemoryLog
+from voice_learner.adapters.voice_folder import VoiceFolder
 from voice_learner.adapters.workspace_folder import FolderWorkspace
 from voice_learner.core.baselines import Baseline, Kind
-from voice_learner.core.documents import parse_essence, parse_rules
-from voice_learner.core.learning import LearningError, learn_from_file, learn_from_texts
-from voice_learner.core.pairs import Channel, Pair, Reason
+from voice_learner.core.documents import VoiceFormatError, parse_essence, parse_rules
+from voice_learner.core.learning import (
+    LearningError,
+    answer_question,
+    learn_from_file,
+    learn_from_texts,
+    learnable,
+)
+from voice_learner.core.pairs import Channel, Pair, PairFormatError, Reason
+from voice_learner.core.questions import Answer, Question
+from voice_learner.core.reasons import Reading
 from voice_learner.core.voice import Settings, Voice
 from voice_learner.core.writing import draft_into
+from voice_learner.ports.model import Completion, ModelUnavailableError, Usage
 
 WHEN = datetime(2026, 12, 7, 9, 30, tzinfo=UTC)
 LATER = datetime(2026, 12, 8, 9, 30, tzinfo=UTC)
 DRAFT = "## Status\n\nThe team will genuinely ship it in March.\n\nIt reports weekly.\n"
-
-
-@dataclass
-class Log:
-    """A `PairLog` in memory."""
-
-    pairs: list[Pair] = field(default_factory=list)
-
-    def append(self, pairs: object) -> int:
-        """Add the pairs not kept already."""
-        known = {pair.id for pair in self.pairs}
-        new = [pair for pair in pairs if pair.id not in known]  # type: ignore[attr-defined]
-        self.pairs += new
-        return len(new)
-
-    def read(self) -> list[Pair]:
-        """Every pair kept."""
-        return list(self.pairs)
 
 
 def drafted(text: str = DRAFT) -> FakeWorkspace:
@@ -47,13 +39,13 @@ def drafted(text: str = DRAFT) -> FakeWorkspace:
 
 def test_each_changed_paragraph_of_a_drafted_file_is_a_pair_with_where_it_came_from() -> None:
     edited = DRAFT.replace("will genuinely ship", "ships").replace("It reports weekly.\n", "")
-    log = Log()
-    learned = learn_from_file("a.md", workspace=drafted(edited), log=log, now=LATER)
-    assert [(pair.before, pair.after) for pair in log.pairs] == [
+    store = FakeVoiceStore()
+    learned = learn_from_file("a.md", workspace=drafted(edited), store=store, now=LATER)
+    assert [(pair.before, pair.after) for pair in store.pairs.items] == [
         ("The team will genuinely ship it in March.", "The team ships it in March."),
         ("It reports weekly.", ""),
     ]
-    pair = log.pairs[0]
+    pair = store.pairs.items[0]
     assert (pair.channel, pair.recorded_at) == (Channel.FILE_EDIT, LATER)
     assert pair.context == {
         "document": "a.md",
@@ -67,66 +59,70 @@ def test_each_changed_paragraph_of_a_drafted_file_is_a_pair_with_where_it_came_f
 
 def test_a_reason_goes_with_every_pair_of_the_learn() -> None:
     edited = DRAFT.replace("will genuinely ship", "ships").replace("weekly", "each week")
-    log = Log()
+    store = FakeVoiceStore()
     reason = Reason(text="cut the filler", tags=frozenset({"length"}))
-    learn_from_file("a.md", workspace=drafted(edited), log=log, now=LATER, reason=reason)
-    assert {pair.reason for pair in log.pairs} == {reason}
+    learn_from_file("a.md", workspace=drafted(edited), store=store, now=LATER, reason=reason)
+    assert {pair.reason for pair in store.pairs.items} == {reason}
 
 
 def test_the_baseline_moves_on_and_the_next_learn_records_only_what_changed_since() -> None:
     workspace = drafted(DRAFT.replace("will genuinely ship", "ships"))
-    log = Log()
-    learn_from_file("a.md", workspace=workspace, log=log, now=LATER)
+    store = FakeVoiceStore()
+    learn_from_file("a.md", workspace=workspace, store=store, now=LATER)
     baseline = workspace.baselines["a.md"]
     assert baseline.text == workspace.files["a.md"]
     assert (baseline.kind, baseline.model, baseline.created_at) == (Kind.DRAFT, "claude-x", WHEN)
     workspace.files["a.md"] = workspace.files["a.md"].replace("weekly", "each week")
-    learn_from_file("a.md", workspace=workspace, log=log, now=LATER)
-    assert [(pair.before, pair.after) for pair in log.pairs][1:] == [
+    learn_from_file("a.md", workspace=workspace, store=store, now=LATER)
+    assert [(pair.before, pair.after) for pair in store.pairs.items][1:] == [
         ("It reports weekly.", "It reports each week.")
     ]
 
 
 def test_a_file_unchanged_since_its_baseline_records_nothing_and_writes_nothing() -> None:
     workspace = drafted()
-    log = Log()
-    learned = learn_from_file("a.md", workspace=workspace, log=log, now=LATER)
-    assert (learned.pairs, learned.added, log.pairs) == ((), 0, [])
+    store = FakeVoiceStore()
+    learned = learn_from_file("a.md", workspace=workspace, store=store, now=LATER)
+    assert (learned.pairs, learned.added, store.pairs.items) == ((), 0, [])
     assert workspace.baselines["a.md"].text == DRAFT
 
 
 def test_a_file_the_tool_never_wrote_has_nothing_to_learn_from() -> None:
     with pytest.raises(LearningError, match="no baseline"):
-        learn_from_file("a.md", workspace=FakeWorkspace(files={"a.md": "x"}), log=Log(), now=WHEN)
+        learn_from_file(
+            "a.md", workspace=FakeWorkspace(files={"a.md": "x"}), store=FakeVoiceStore(), now=WHEN
+        )
 
 
 def test_a_file_that_cant_be_read_or_written_is_a_learning_error() -> None:
     workspace = drafted(DRAFT.replace("weekly", "each week"))
     workspace.read_only.add("a.md")
     with pytest.raises(LearningError, match="read-only"):
-        learn_from_file("a.md", workspace=workspace, log=Log(), now=LATER)
+        learn_from_file("a.md", workspace=workspace, store=FakeVoiceStore(), now=LATER)
 
 
 def test_a_learn_needs_a_time_with_a_zone() -> None:
     with pytest.raises(LearningError, match="time zone"):
-        learn_from_file("a.md", workspace=drafted(), log=Log(), now=datetime(2026, 12, 7))
+        learn_from_file(
+            "a.md", workspace=drafted(), store=FakeVoiceStore(), now=datetime(2026, 12, 7)
+        )
 
 
 def test_two_texts_give_before_and_after_pairs_with_their_context() -> None:
-    log = Log()
+    store = FakeVoiceStore()
     learned = learn_from_texts(
         "We will genuinely ship.\n",
         "We ship.\n",
-        log=log,
+        store=store,
         now=WHEN,
         context={"before": "a.md", "after": "b.md"},
     )
-    assert [(pair.before, pair.after, pair.channel) for pair in log.pairs] == [
+    assert [(pair.before, pair.after, pair.channel) for pair in store.pairs.items] == [
         ("We will genuinely ship.", "We ship.", Channel.BEFORE_AFTER)
     ]
-    assert log.pairs[0].context == {"before": "a.md", "after": "b.md"}
+    assert store.pairs.items[0].context == {"before": "a.md", "after": "b.md"}
     assert learned.added == 1
-    assert learn_from_texts("Same.\n", "Same.\n", log=log, now=WHEN).pairs == ()
+    assert learn_from_texts("Same.\n", "Same.\n", store=store, now=WHEN).pairs == ()
 
 
 def test_a_draft_edited_on_disk_is_learned_into_the_voices_pair_file(tmp_path: Path) -> None:
@@ -142,9 +138,10 @@ def test_a_draft_edited_on_disk_is_learned_into_the_voices_pair_file(tmp_path: P
     )
     document = tmp_path / "work" / "notes" / "update.md"
     document.write_text("The rollout finishes in March.\n", encoding="utf-8")
-    log = JsonlPairLog(tmp_path / "voice" / "pairs.jsonl")
-    learn_from_file("notes/update.md", workspace=workspace, log=log, now=LATER)
-    assert [(pair.before, pair.after) for pair in log.read()] == [
+    (tmp_path / "voice").mkdir()
+    store = VoiceFolder(tmp_path / "voice")
+    learn_from_file("notes/update.md", workspace=workspace, store=store, now=LATER)
+    assert [(pair.before, pair.after) for pair in store.pairs.read()] == [
         ("The rollout will genuinely finish in March.", "The rollout finishes in March.")
     ]
     baseline = workspace.baseline("notes/update.md")
@@ -163,16 +160,16 @@ def test_a_file_saved_during_the_learn_keeps_the_text_learned_as_its_baseline() 
 
     edited = DRAFT.replace("weekly", "each week")
     workspace = Busy(files={"a.md": edited}, baselines=drafted().baselines)
-    log = Log()
-    learn_from_file("a.md", workspace=workspace, log=log, now=LATER)
+    store = FakeVoiceStore()
+    learn_from_file("a.md", workspace=workspace, store=store, now=LATER)
     assert workspace.baselines["a.md"].text == edited
     learn_from_file(
         "a.md",
         workspace=FakeWorkspace(files=workspace.files, baselines=workspace.baselines),
-        log=log,
+        store=store,
         now=LATER,
     )
-    assert [(pair.before, pair.after) for pair in log.pairs] == [
+    assert [(pair.before, pair.after) for pair in store.pairs.items] == [
         ("It reports weekly.", "It reports each week."),
         ("", "Another edit."),
     ]
@@ -187,29 +184,29 @@ def test_a_learn_leaves_the_document_itself_alone(tmp_path: Path) -> None:
     document.write_text("The rollout finishes.\n", encoding="utf-8")
     os.link(document, tmp_path / "linked.md")
     inode = document.stat().st_ino
-    learn_from_file("a.md", workspace=workspace, log=Log(), now=LATER)
+    learn_from_file("a.md", workspace=workspace, store=FakeVoiceStore(), now=LATER)
     assert (document.stat().st_ino, document.stat().st_nlink) == (inode, 2)
 
 
 def test_pairs_say_whether_the_before_was_the_models_or_the_persons() -> None:
     workspace = drafted(DRAFT.replace("weekly", "each week"))
-    log = Log()
-    learn_from_file("a.md", workspace=workspace, log=log, now=LATER)
+    store = FakeVoiceStore()
+    learn_from_file("a.md", workspace=workspace, store=store, now=LATER)
     assert workspace.baselines["a.md"].learned_at == LATER
     workspace.files["a.md"] = workspace.files["a.md"].replace("will genuinely ship", "ships")
-    learn_from_file("a.md", workspace=workspace, log=log, now=LATER)
-    assert [pair.context["before_by"] for pair in log.pairs] == ["model", "person"]
+    learn_from_file("a.md", workspace=workspace, store=store, now=LATER)
+    assert [pair.context["before_by"] for pair in store.pairs.items] == ["model", "person"]
 
 
 def test_a_document_is_named_the_same_however_its_path_is_spelled() -> None:
-    log = Log()
+    store = FakeVoiceStore()
     learn_from_file(
         "./notes/../a.md",
         workspace=drafted(DRAFT.replace("weekly", "each week")),
-        log=log,
+        store=store,
         now=LATER,
     )
-    assert log.pairs[0].context["document"] == "a.md"
+    assert store.pairs.items[0].context["document"] == "a.md"
 
 
 def test_a_baseline_that_cant_be_written_says_the_pairs_are_recorded() -> None:
@@ -221,19 +218,504 @@ def test_a_baseline_that_cant_be_written_says_the_pairs_are_recorded() -> None:
     workspace = Full(
         files={"a.md": DRAFT.replace("weekly", "each week")}, baselines=drafted().baselines
     )
-    log = Log()
+    store = FakeVoiceStore()
     with pytest.raises(LearningError, match=r"pairs are recorded.*No space left"):
-        learn_from_file("a.md", workspace=workspace, log=log, now=LATER)
-    assert len(log.pairs) == 1
+        learn_from_file("a.md", workspace=workspace, store=store, now=LATER)
+    assert len(store.pairs.items) == 1
 
 
 def test_a_pair_log_that_cant_be_written_is_a_learning_error() -> None:
-    class Broken(Log):
-        def append(self, pairs: object) -> int:
+    class Broken(MemoryLog[Pair]):
+        def append(self, items: object) -> int:
             """Fail as a read-only voice folder would, after looking at what it was given."""
-            raise PermissionError(13, "Permission denied", f"pairs.jsonl ({len(list(pairs))})")  # type: ignore[call-overload]
+            raise PermissionError(13, "Permission denied", f"pairs.jsonl ({len(list(items))})")  # type: ignore[call-overload]
 
     with pytest.raises(LearningError, match="Permission denied"):
         learn_from_file(
-            "a.md", workspace=drafted(DRAFT.replace("weekly", "each week")), log=Broken(), now=LATER
+            "a.md",
+            workspace=drafted(DRAFT.replace("weekly", "each week")),
+            store=FakeVoiceStore(pairs=Broken()),
+            now=LATER,
         )
+
+
+# Reasons and questions.
+
+BANNED = '## 1. Banned Words\n\n```voice\n[[banned]]\nword = "genuinely"\n```\n'
+EDITED = DRAFT.replace("will genuinely ship", "ships").replace("weekly", "each week")
+
+
+def reply(**data: object) -> FakeModel:
+    return FakeModel(answers=[json.dumps(data)])
+
+
+def held(store: FakeVoiceStore) -> list[Pair]:
+    """The pairs recorded that the learner can't learn from."""
+    kept = learnable(store.pairs.read(), store.questions.read())
+    return [pair for pair in store.pairs.read() if pair not in kept]
+
+
+@pytest.mark.parametrize("tag", ["this-once", "fact"])
+def test_a_one_off_is_recorded_and_kept_from_the_learner(tag: str) -> None:
+    store = FakeVoiceStore()
+    reason = Reason(tags=frozenset({tag}))
+    learned = learn_from_file(
+        "a.md", workspace=drafted(EDITED), store=store, now=LATER, reason=reason
+    )
+    assert learned.read_as is Reading.ONE_OFF
+    assert len(store.pairs.items) == 2
+    assert held(store) == store.pairs.items
+    assert all("read_as" not in pair.context for pair in store.pairs.items)
+
+
+def test_words_read_as_a_one_off_mark_each_pair_so() -> None:
+    store = FakeVoiceStore()
+    learn_from_file(
+        "a.md",
+        workspace=drafted(EDITED),
+        store=store,
+        now=LATER,
+        reason=Reason(text="the client asked, this time"),
+        model=reply(reading="one-off"),
+    )
+    assert {pair.context["read_as"] for pair in store.pairs.items} == {"one-off"}
+    assert held(store) == store.pairs.items
+
+
+def test_a_stated_rule_is_added_to_the_voice_and_its_pairs_are_learned_from() -> None:
+    store = FakeVoiceStore()
+    model = reply(reading="rule", title="Plain Verbs", rule="Say what happens.")
+    learned = learn_from_file(
+        "a.md",
+        workspace=drafted(EDITED),
+        store=store,
+        now=LATER,
+        reason=Reason(text="always plain verbs"),
+        model=model,
+    )
+    assert (learned.read_as, learned.rule, learned.rule_added) == (
+        Reading.RULE,
+        "Plain Verbs",
+        True,
+    )
+    assert (
+        "Say what happens.\n\nStated 2026-12-08." in store.voice.rules.section("Plain Verbs").text
+    )
+    assert {pair.context["read_as"] for pair in store.pairs.items} == {"rule"}
+    assert held(store) == []
+
+
+def test_a_rule_the_voice_has_already_leaves_the_rules_alone() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    learned = learn_from_texts(
+        "It is genuinely done.\n",
+        "It is done.\n",
+        store=store,
+        now=WHEN,
+        reason=Reason(text="never genuinely"),
+        model=reply(reading="rule", title="Banned Words", rule="No genuinely."),
+    )
+    assert (learned.rule, learned.rule_added, store.saved) == ("Banned Words", False, [])
+
+
+def test_an_unclear_reason_asks_and_holds_its_pairs_back_until_answered() -> None:
+    store = FakeVoiceStore()
+    learned = learn_from_file(
+        "a.md",
+        workspace=drafted(EDITED),
+        store=store,
+        now=LATER,
+        reason=Reason(text="the board likes it"),
+        model=reply(reading="unclear", question="For the board only, or always?"),
+    )
+    (question,) = learned.questions
+    assert store.questions.items == [question]
+    assert question.text == "For the board only, or always?"
+    assert question.pairs == tuple(pair.id for pair in store.pairs.items)
+    assert held(store) == store.pairs.items
+    answer_question(question.id, Reason(tags=frozenset({"tone"})), store=store, now=LATER)
+    assert held(store) == []
+
+
+def test_a_reason_that_cant_be_read_records_nothing_and_moves_nothing() -> None:
+    class Down:
+        def complete(self, **_kwargs: str) -> Completion:
+            raise ModelUnavailableError("overloaded", usage=Usage(input_tokens=9))
+
+    store, workspace = FakeVoiceStore(), drafted(EDITED)
+    with pytest.raises(LearningError, match=r"overloaded.*nothing was recorded") as raised:
+        learn_from_file(
+            "a.md",
+            workspace=workspace,
+            store=store,
+            now=LATER,
+            reason=Reason(text="x"),
+            model=Down(),
+        )
+    assert raised.value.usage == Usage(input_tokens=9)
+    assert store.pairs.items == []
+    assert workspace.baselines["a.md"].text == DRAFT
+
+
+def test_a_rule_that_cant_be_saved_records_nothing() -> None:
+    store = FakeVoiceStore(fail_save=PermissionError(13, "Permission denied", "WritingStyle.md"))
+    workspace = drafted(EDITED)
+    message = r"Plain Verbs.*Permission denied.*nothing was recorded"
+    with pytest.raises(LearningError, match=message):
+        learn_from_file(
+            "a.md",
+            workspace=workspace,
+            store=store,
+            now=LATER,
+            reason=Reason(text="always"),
+            model=reply(reading="rule", title="Plain Verbs", rule="Say it."),
+        )
+    assert store.pairs.items == []
+    assert workspace.baselines["a.md"].text == DRAFT
+
+
+def test_pairs_that_cant_be_recorded_after_a_rule_say_the_rule_is_saved() -> None:
+    class Broken(MemoryLog[Pair]):
+        def append(self, _items: object) -> int:
+            """Fail as a full disk would."""
+            raise OSError(28, "No space left on device", "pairs.jsonl")
+
+    store = FakeVoiceStore(pairs=Broken())
+    with pytest.raises(LearningError, match=r"'Plain Verbs' is saved.*No space left"):
+        learn_from_texts(
+            "We leverage it.\n",
+            "We use it.\n",
+            store=store,
+            now=WHEN,
+            reason=Reason(text="always plain verbs"),
+            model=reply(reading="rule", title="Plain Verbs", rule="Say what happens."),
+        )
+    assert "Plain Verbs" in store.voice.rules.render()
+
+
+def test_an_edit_that_breaks_a_rule_with_no_reason_asks_about_it() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    learned = learn_from_texts(
+        "We ship it.\n\nIt reports weekly.\n",
+        "We genuinely ship it.\n\nIt reports each week.\n",
+        store=store,
+        now=WHEN,
+    )
+    (question,) = learned.questions
+    assert question.rule == "Banned Words"
+    assert '"genuinely"' in question.text
+    assert question.pairs == (store.pairs.items[0].id,)
+    assert held(store) == [store.pairs.items[0]]
+
+
+def test_an_edit_that_breaks_a_rule_with_a_reason_asks_nothing() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    learned = learn_from_texts(
+        "We ship it.\n",
+        "We genuinely ship it.\n",
+        store=store,
+        now=WHEN,
+        reason=Reason(tags=frozenset({"tone"})),
+    )
+    assert (learned.questions, store.questions.items, held(store)) == ((), [], [])
+
+
+@pytest.mark.parametrize("reason", [None, Reason(text="the board likes it")])
+def test_questions_that_cant_be_kept_record_nothing(reason: Reason | None) -> None:
+    class Broken(MemoryLog[Question | Answer]):
+        def append(self, _items: object) -> int:
+            """Fail as a full disk would."""
+            raise OSError(28, "No space left on device", "questions.jsonl")
+
+    class Counted:
+        def complete(self, **_kwargs: str) -> Completion:
+            text = json.dumps({"reading": "unclear", "question": "Board only?"})
+            return Completion(text, Usage(input_tokens=7), "m")
+
+    store = FakeVoiceStore(voice=voice_with(BANNED), questions=Broken())
+    with pytest.raises(LearningError, match=r"No space left.*nothing was recorded") as raised:
+        learn_from_texts(
+            "We ship.\n",
+            "We genuinely ship.\n",
+            store=store,
+            now=WHEN,
+            reason=reason,
+            model=Counted(),
+        )
+    assert store.pairs.items == []
+    assert raised.value.usage == (Usage(input_tokens=7) if reason else Usage())
+
+
+class Unreadable(FakeVoiceStore):
+    """A voice store whose voice can't be read."""
+
+    def load(self) -> Voice:
+        """Fail as a broken WritingStyle.md would."""
+        raise VoiceFormatError("WritingStyle.md: a voice block is never closed")
+
+
+def test_a_voice_that_cant_be_read_records_the_edits_unchecked() -> None:
+    store = Unreadable()
+    learned = learn_from_texts("We ship it.\n", "We ship it now.\n", store=store, now=WHEN)
+    assert learned.unchecked is not None
+    assert "never closed" in learned.unchecked
+    assert len(store.pairs.items) == 1
+    tagged = learn_from_texts(
+        "C.\n", "D.\n", store=store, now=WHEN, reason=Reason(text="x"), model=None
+    )
+    assert (tagged.read_as, tagged.unchecked) == (Reading.NOTE, None)
+
+
+def test_a_voice_that_cant_be_read_stops_a_reason_that_needs_it() -> None:
+    store = Unreadable()
+    with pytest.raises(LearningError, match=r"never closed.*nothing was recorded"):
+        learn_from_texts(
+            "A.\n", "B.\n", store=store, now=WHEN, reason=Reason(text="x"), model=FakeModel()
+        )
+    assert store.pairs.items == []
+
+
+def test_edits_into_a_voice_folder_not_made_yet_are_recorded(tmp_path: Path) -> None:
+    store = VoiceFolder(tmp_path / "new-voice")
+    learned = learn_from_texts("We ship it.\n", "We ship it now.\n", store=store, now=WHEN)
+    assert learned.unchecked is not None
+    assert len(store.pairs.read()) == 1
+
+
+def test_a_retry_asks_the_same_pairs_no_second_question() -> None:
+    store = FakeVoiceStore()
+    for wording in ("Board only, or always?", "Is this just for the board?"):
+        learned = learn_from_texts(
+            "Revenue rose.\n",
+            "Revenue rose 4%.\n",
+            store=store,
+            now=WHEN,
+            reason=Reason(text="the board likes it"),
+            model=reply(reading="unclear", question=wording),
+        )
+        assert learned.questions[0].text == "Board only, or always?"
+    assert len(store.questions.items) == 1
+
+
+def test_a_baseline_that_cant_move_after_a_reading_reports_its_usage() -> None:
+    class Full(FakeWorkspace):
+        def keep_baseline(self, document: str, _baseline: Baseline) -> None:
+            """Fail as a full disk would."""
+            raise OSError(28, "No space left on device", document)
+
+    class Counted:
+        def complete(self, **_kwargs: str) -> Completion:
+            return Completion(json.dumps({"reading": "note"}), Usage(input_tokens=5), "m")
+
+    workspace = Full(files={"a.md": EDITED}, baselines=drafted().baselines)
+    with pytest.raises(LearningError, match="baseline") as raised:
+        learn_from_file(
+            "a.md",
+            workspace=workspace,
+            store=FakeVoiceStore(),
+            now=LATER,
+            reason=Reason(text="x"),
+            model=Counted(),
+        )
+    assert raised.value.usage == Usage(input_tokens=5)
+
+
+def test_pairs_asked_about_again_after_an_answer_get_a_new_question() -> None:
+    store = FakeVoiceStore()
+
+    def learn(question: str) -> Question:
+        return learn_from_texts(
+            "Revenue rose.\n",
+            "Revenue rose 4%.\n",
+            store=store,
+            now=WHEN,
+            reason=Reason(text="the board likes it"),
+            model=reply(reading="unclear", question=question),
+        ).questions[0]
+
+    first = learn("Board only?")
+    answer_question(first.id, Reason(tags=frozenset({"tone"})), store=store, now=LATER)
+    assert learn("Still board only?").text == "Still board only?"
+
+
+def test_questions_that_cant_be_read_stop_an_unclear_reason() -> None:
+    class Unasked(MemoryLog[Question | Answer]):
+        def read(self) -> list[Question | Answer]:
+            """Fail as a questions.jsonl with a bad line would."""
+            raise ValueError("questions.jsonl, line 2: not valid JSON")
+
+    store = FakeVoiceStore(questions=Unasked())
+    with pytest.raises(LearningError, match=r"line 2.*nothing was recorded"):
+        learn_from_texts(
+            "Revenue rose.\n",
+            "Revenue rose 4%.\n",
+            store=store,
+            now=WHEN,
+            reason=Reason(text="the board likes it"),
+            model=reply(reading="unclear", question="Board only?"),
+        )
+    assert store.pairs.items == []
+
+
+def test_an_answer_that_needs_an_unreadable_voice_is_refused() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    question = asked(store)
+    broken = Unreadable(pairs=store.pairs, questions=store.questions)
+    with pytest.raises(LearningError, match="never closed"):
+        answer_question(
+            question.id, Reason(text="x"), store=broken, now=LATER, model=reply(reading="note")
+        )
+
+
+def test_an_answer_that_says_the_rule_is_wrong_counts_against_it() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    question = asked(store)
+    answered = answer_question(
+        question.id,
+        Reason(text="genuinely is fine here"),
+        store=store,
+        now=LATER,
+        model=reply(reading="against"),
+    )
+    assert (answered.answer.read_as, answered.rule) == (Reading.AGAINST, "Banned Words")
+    assert store.voice.rules.section("Banned Words").data.evidence.against == 1
+    assert held(store) == []
+
+
+def asked(store: FakeVoiceStore) -> Question:
+    learned = learn_from_texts("We ship.\n", "We genuinely ship.\n", store=store, now=WHEN)
+    return learned.questions[0]
+
+
+def test_an_answer_that_says_this_once_keeps_the_pair_from_the_learner() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    question = asked(store)
+    answered = answer_question(
+        question.id,
+        Reason(text="the client's own word"),
+        store=store,
+        now=LATER,
+        model=reply(reading="one-off"),
+    )
+    assert answered.answer == Answer(
+        question.id, Reason(text="the client's own word"), LATER, Reading.ONE_OFF
+    )
+    assert store.questions.items == [question, answered.answer]
+    assert held(store) == store.pairs.items
+
+
+def test_an_answer_that_states_a_rule_adds_it() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    question = asked(store)
+    model = reply(reading="rule", title="Genuinely in Quotes", rule="Fine in a quote.")
+    answered = answer_question(
+        question.id, Reason(text="fine when quoting"), store=store, now=LATER, model=model
+    )
+    assert (answered.rule, answered.rule_added) == ("Genuinely in Quotes", True)
+    assert "Fine in a quote." in store.voice.rules.section("Genuinely in Quotes").text
+    assert question.text in model.calls[0][1]
+    assert held(store) == []
+
+
+def test_only_an_open_question_takes_an_answer() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    question = asked(store)
+    with pytest.raises(LearningError, match="no question"):
+        answer_question("0" * 16, Reason(text="x"), store=store, now=LATER)
+    answer_question(question.id, Reason(text="x"), store=store, now=LATER)
+    with pytest.raises(LearningError, match="answered already"):
+        answer_question(question.id, Reason(text="y"), store=store, now=LATER)
+
+
+def test_an_answer_that_cant_be_read_records_nothing() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    question = asked(store)
+    with pytest.raises(LearningError, match=r"JSON.*nothing was recorded"):
+        answer_question(
+            question.id,
+            Reason(text="x"),
+            store=store,
+            now=LATER,
+            model=FakeModel(answers=["not json"]),
+        )
+    assert store.questions.items == [question]
+
+
+def test_an_answer_needs_a_time_with_a_zone() -> None:
+    with pytest.raises(LearningError, match="time zone"):
+        answer_question("q", Reason(text="x"), store=FakeVoiceStore(), now=datetime(2026, 12, 7))
+
+
+def test_a_stated_rule_and_a_question_land_in_the_voice_folder(tmp_path: Path) -> None:
+    folder = tmp_path / "voice"
+    folder.mkdir()
+    (folder / "WritingStyle.md").write_text("# Style\n\n" + BANNED, encoding="utf-8")
+    store = VoiceFolder(folder)
+    learn_from_texts(
+        "It reports weekly.\n",
+        "It reports each week.\n",
+        store=store,
+        now=WHEN,
+        reason=Reason(text="always spell it out"),
+        model=reply(reading="rule", title="Spell It Out", rule="Spell the period out."),
+    )
+    text = (folder / "WritingStyle.md").read_text(encoding="utf-8")
+    assert text.endswith("## 2. Spell It Out\n\nSpell the period out.\n\nStated 2026-12-07.\n")
+    learn_from_texts("We ship.\n", "We genuinely ship.\n", store=store, now=WHEN)
+    (question,) = store.questions.read()
+    assert isinstance(question, Question)
+    assert (folder / "questions.jsonl").exists()
+
+
+def test_a_pair_that_breaks_one_rule_twice_asks_once() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    learned = learn_from_texts(
+        "We ship.\n", "We genuinely, genuinely ship.\n", store=store, now=WHEN
+    )
+    assert len(learned.questions) == 1
+
+
+def test_an_answer_that_cant_be_kept_is_a_learning_error() -> None:
+    class Full(MemoryLog[Question | Answer]):
+        def append(self, items: Iterable[Question | Answer]) -> int:
+            """Keep questions, and fail on an answer as a full disk would."""
+            entries = list(items)
+            if any(isinstance(entry, Answer) for entry in entries):
+                raise OSError(28, "No space left on device", "questions.jsonl")
+            return super().append(entries)
+
+    store = FakeVoiceStore(voice=voice_with(BANNED), questions=Full())
+    question = asked(store)
+    with pytest.raises(LearningError, match="No space left"):
+        answer_question(question.id, Reason(text="x"), store=store, now=LATER)
+    model = reply(reading="rule", title="Quotes Are Fine", rule="Quote freely.")
+    with pytest.raises(LearningError, match=r"'Quotes Are Fine' is saved.*No space left"):
+        answer_question(question.id, Reason(text="always"), store=store, now=LATER, model=model)
+
+
+@pytest.mark.parametrize("log", ["pairs", "questions"])
+def test_records_that_cant_be_read_stop_an_answer(log: str) -> None:
+    class Unreadable(MemoryLog[Pair]):
+        def read(self) -> list[Pair]:
+            """Fail as a pairs.jsonl with a bad line would."""
+            raise PairFormatError("pairs.jsonl, line 3: not valid JSON")
+
+    class Unasked(MemoryLog[Question | Answer]):
+        def read(self) -> list[Question | Answer]:
+            """Fail as a questions.jsonl that can't be opened would."""
+            raise PermissionError(13, "Permission denied", "questions.jsonl")
+
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    question = asked(store)
+    if log == "pairs":
+        store.pairs = Unreadable(store.pairs.items)
+    else:
+        store.questions = Unasked()
+    with pytest.raises(LearningError, match=f"the {log} can't be read"):
+        answer_question(
+            question.id, Reason(text="x"), store=store, now=LATER, model=reply(reading="note")
+        )
+
+
+def voice_with(rules: str) -> Voice:
+    return Voice(Settings(name="mine"), parse_rules(rules), parse_essence(""), "")

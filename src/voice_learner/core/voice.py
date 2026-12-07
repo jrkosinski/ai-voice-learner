@@ -23,8 +23,10 @@ class Settings:
     `effort` choose the model that drafts in this voice and how hard it thinks; left out, the model
     adapter's defaults apply. Which models and efforts exist is the adapter's to check.
 
-    `cut_pass` switches the second pass after every draft or rewrite, the one that only cuts. Every
-    mechanism has a switch, for the ablation that measures what each one adds.
+    `cut_pass` switches the second pass after every draft or rewrite, the one that only cuts.
+    `read_reasons` switches the model's reading of the words in a reason; with it off, words are
+    kept with the pairs and tags alone are acted on. Every mechanism has a switch, for the ablation
+    that measures what each one adds.
     """
 
     name: str
@@ -32,6 +34,7 @@ class Settings:
     model: str | None = None
     effort: str | None = None
     cut_pass: bool = True
+    read_reasons: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +69,7 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
     name = table.get("name", default_name)
     if not isinstance(name, str) or not name.strip():
         raise VoiceFormatError("name must be text with a character in it")
-    learning = _table(table, "learning", {"graduate_after"})
+    learning = _table(table, "learning", {"graduate_after", "read_reasons"})
     graduate_after = learning.get("graduate_after", GRADUATE_AFTER)
     if type(graduate_after) is not int or graduate_after < 1:
         raise VoiceFormatError("graduate_after must be a whole number, 1 or more")
@@ -74,16 +77,24 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
     model_name = _word(model.get("name"), "the model's name")
     effort = _word(model.get("effort"), "effort")
     writing = _table(table, "writing", {"cut_pass"})
-    cut_pass = writing.get("cut_pass", True)
-    if type(cut_pass) is not bool:
-        raise VoiceFormatError("cut_pass must be true or false")
+    cut_pass = _switch(writing, "cut_pass")
+    read_reasons = _switch(learning, "read_reasons")
     return Settings(
         name=name,
         graduate_after=graduate_after,
         model=model_name,
         effort=effort,
         cut_pass=cut_pass,
+        read_reasons=read_reasons,
     )
+
+
+def _switch(table: dict[str, Any], key: str) -> bool:
+    """A setting that switches a mechanism: on unless it says false."""
+    value = table.get(key, True)
+    if type(value) is not bool:
+        raise VoiceFormatError(f"{key} must be true or false")
+    return value
 
 
 def _word(value: object, what: str) -> str | None:

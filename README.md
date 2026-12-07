@@ -12,8 +12,9 @@ turns the patterns that hold up into rules the next draft follows.
 Nothing works end to end yet. Built so far: the tooling, CI and the release pipeline; the pair, the
 record of one correction that everything else learns from; the voice folder the learner reads and
 writes; the model; drafting and rewriting in a voice, as a library; the checks and the cut pass;
-PRELUDE's benchmark, run against the rewrite; and learning's first step, a person's edits recorded
-as pairs. The rest of the learner comes in pull requests from here.
+PRELUDE's benchmark, run against the rewrite; and learning's first steps, a person's edits recorded
+as pairs and their reasons read: one-offs set aside, stated rules added, and questions asked where
+an edit is unclear. The rest of the learner comes in pull requests from here.
 
 ## Pairs
 
@@ -49,13 +50,15 @@ A voice is a folder of files a person can read and edit:
 - `Essence.md`: the claims about what the voice is (layer 3), in the same form
 - `EditPatterns.md`: a few before and after pairs that show how the rules sound
 - `pairs.jsonl`: every pair (layer 1)
+- `questions.jsonl`: the questions the learner asked about edits, and their answers
 - `voice.toml`: settings
 
 Every file is optional. The Markdown files are the source of truth, and the system writes into them
-in one place only: a fenced `voice` block under a section, holding TOML with its data about that
-rule or claim (pinned, what it bans, the evidence for and against). Saving rewrites that block in a
-fixed form, comments in it gone, and leaves every other byte alone, and it refuses if the file
-changed since it was read; an edit a person made in the meantime wins. A read-only file is left
+in two places only. One is a fenced `voice` block under a section, holding TOML with its data about
+that rule or claim (pinned, what it bans, the evidence for and against). The other is a new rule at
+the end of `WritingStyle.md`, when a reason states one. Saving rewrites that block in a fixed form,
+comments in it gone, and leaves every other byte alone, and it refuses if the file changed since it
+was read; an edit a person made in the meantime wins. A read-only file is left
 alone. `docs/decisions/0006` says why.
 
 A rule bans things with `[[banned]]` entries in its block:
@@ -155,22 +158,24 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from voice_learner.adapters.before_after import from_git
+from voice_learner.adapters.claude_code import ClaudeCodeModel
 from voice_learner.adapters.voice_folder import VoiceFolder
 from voice_learner.adapters.workspace_folder import FolderWorkspace
 from voice_learner.core.learning import learn_from_file, learn_from_texts
 from voice_learner.core.pairs import Reason
 
-pairs = VoiceFolder(Path("my-voice")).pairs()
+voice = VoiceFolder(Path("my-voice"))
 learn_from_file(
     "notes/update.md",
     workspace=FolderWorkspace(Path(".")),
-    log=pairs,
+    store=voice,
     now=datetime.now(UTC),
-    reason=Reason(text="too wordy"),
+    reason=Reason(text="always lead with the answer"),
+    model=ClaudeCodeModel(),
 )
 
 before, after, context = from_git(Path("."), "notes/plan.md", "HEAD")
-learn_from_texts(before, after, log=pairs, now=datetime.now(UTC), context=context)
+learn_from_texts(before, after, store=voice, now=datetime.now(UTC), context=context)
 ```
 
 `learn_from_file` diffs a document the system wrote against its baseline, records the change, then
@@ -184,6 +189,32 @@ Each changed paragraph is one pair, a heading or a list item included: an edit, 
 paragraph only moved or rewrapped isn't a change; one moved and edited is an edit. A reason, if
 given, goes with every pair of the learn, and a pair says whether its before was the model's text or
 the person's own. The record keeps each pair once. `docs/decisions/0015` says why.
+
+## Reasons and Questions
+
+A reason does what a diff can't: it says whether an edit holds always, or only this once. The tags
+`this-once` and `fact` settle it in code: the edit is a one-off. Its pairs are recorded and kept from
+the learner. The words in a reason are the model's to read, one call per learn, as one of four:
+
+- a one-off, as the tags are
+- a rule for the person's writing, all of it or one kind of it. It's added at the end of
+  `WritingStyle.md` on this one instance, in the person's words as far as they go, dated, with any
+  word it bans and what they wrote instead. A rule the voice has already is named, and gains any
+  word the reason bans that it didn't
+- a note, which goes with the pairs as they're learned from
+- unclear: the model writes a question for the person, and the pairs wait for the answer
+
+An edit with no reason whose after breaks a rule its before kept asks too: was it this once, or is
+the rule wrong? `answer_question` takes the answer as a reason, read the same way with its question;
+an answer that says the rule is wrong counts against it. `learnable` gives the pairs the learner
+learns from: all but the one-offs and those waiting on an answer.
+
+A learn saves a stated rule first, the questions next and the pairs last. A reason that can't be
+read, or a rule or a question that can't be saved, records nothing, and the learn can be tried
+again. Edits with no reason are recorded even when the voice can't be read, unchecked against its
+rules. With no model, or with `read_reasons = false` under `[learning]` in the voice's
+`voice.toml`, the words go with the pairs unread and tags alone are acted on.
+`docs/decisions/0017` says why.
 
 ## Checks and the Cut Pass
 

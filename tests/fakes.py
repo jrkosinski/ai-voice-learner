@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
+from typing import Protocol
 
 from voice_learner.core.baselines import Baseline
+from voice_learner.core.documents import (
+    ClaimData,
+    Document,
+    RuleData,
+    VoiceFormatError,
+    parse_essence,
+    parse_rules,
+)
+from voice_learner.core.pairs import Pair
+from voice_learner.core.questions import Answer, Question
+from voice_learner.core.voice import Settings, Voice
 from voice_learner.core.writing import WritingError
 from voice_learner.ports.model import Completion, Usage
 
@@ -88,3 +100,75 @@ class FakeWorkspace:
     def keep_baseline(self, document: str, baseline: Baseline) -> None:
         """Keep a new baseline, leaving the document alone."""
         self.baselines[document] = baseline
+
+
+class Kept(Protocol):
+    """Anything a log keeps once by its id."""
+
+    @property
+    def id(self) -> str:
+        """The record's id."""
+        ...
+
+
+@dataclass
+class MemoryLog[T: Kept]:
+    """A `PairLog` or a `QuestionLog` in a list: each record kept once, by its id."""
+
+    items: list[T] = field(default_factory=list)
+
+    def append(self, items: Iterable[T]) -> int:
+        """Add the records not kept already, and return how many were added."""
+        known = {item.id for item in self.items}
+        new: list[T] = []
+        for item in items:
+            if item.id not in known:
+                known.add(item.id)
+                new.append(item)
+        self.items += new
+        return len(new)
+
+    def read(self) -> list[T]:
+        """Every record kept, in order."""
+        return list(self.items)
+
+
+def voice_of(rules: str = "", *, settings: Settings | None = None) -> Voice:
+    """A voice with these rules, and empty otherwise."""
+    return Voice(settings or Settings(name="mine"), parse_rules(rules), parse_essence(""), "")
+
+
+@dataclass
+class FakeVoiceStore:
+    """A `VoiceStore` in memory: the voice, its pairs and questions, and the rules it saved.
+
+    Saving refuses rules that weren't read from the voice as it stands, as a folder refuses a file
+    changed since it was read; `fail_save` makes it fail as a read-only one would.
+    """
+
+    voice: Voice = field(default_factory=voice_of)
+    pairs: MemoryLog[Pair] = field(default_factory=MemoryLog)
+    questions: MemoryLog[Question | Answer] = field(default_factory=MemoryLog)
+    saved: list[str] = field(default_factory=list)
+    fail_save: Exception | None = None
+
+    def load(self) -> Voice:
+        """The voice as it stands."""
+        return self.voice
+
+    def save_rules(self, rules: Document[RuleData]) -> Document[RuleData]:
+        """Keep the rules, refusing ones read from rules since changed."""
+        if self.fail_save is not None:
+            raise self.fail_save
+        if rules.source != self.voice.rules.source:
+            raise VoiceFormatError("WritingStyle.md changed since it was read")
+        saved = parse_rules(rules.render())
+        self.voice = replace(self.voice, rules=saved)
+        self.saved.append(saved.source)
+        return saved
+
+    def save_essence(self, essence: Document[ClaimData]) -> Document[ClaimData]:
+        """Keep the essence."""
+        saved = parse_essence(essence.render())
+        self.voice = replace(self.voice, essence=saved)
+        return saved

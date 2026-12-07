@@ -8,9 +8,11 @@ from pathlib import Path
 import pytest
 
 from voice_learner.adapters.pair_file import JsonlPairLog
+from voice_learner.adapters.question_file import JsonlQuestionLog
 from voice_learner.adapters.voice_folder import VoiceFolder
 from voice_learner.core.documents import RuleData, VoiceFormatError, parse_rules
 from voice_learner.core.pairs import Channel, Pair
+from voice_learner.core.questions import Question
 from voice_learner.core.voice import Settings, parse_settings
 from voice_learner.ports.voices import VoiceStore
 
@@ -49,6 +51,12 @@ def test_the_cut_pass_is_on_unless_a_voice_switches_it_off() -> None:
     assert off.cut_pass is False
 
 
+def test_reasons_are_read_unless_a_voice_switches_reading_off() -> None:
+    assert parse_settings("", default_name="x").read_reasons is True
+    off = parse_settings("[learning]\nread_reasons = false\n", default_name="x")
+    assert off.read_reasons is False
+
+
 def test_a_voice_that_names_no_model_leaves_it_to_the_adapter() -> None:
     settings = parse_settings("", default_name="x")
     assert (settings.model, settings.effort) == (None, None)
@@ -73,6 +81,7 @@ def test_a_voice_that_names_no_model_leaves_it_to_the_adapter() -> None:
         ("[model]\nname = ' claude-opus-5-5'", "name"),
         ("[model]\nname = 'claude-opus-5-5 '", "name"),
         ("[writing]\ncut_pass = 'yes'", "cut_pass"),
+        ("[learning]\nread_reasons = 1", "read_reasons"),
         ("[writing]\nlength = 3", "length"),
         ("[model]\ntemperature = 0.2", "temperature"),
     ],
@@ -144,6 +153,13 @@ def test_the_pairs_are_the_folders_pairs_jsonl(tmp_path: Path) -> None:
     )
     store.pairs.append([pair])
     assert JsonlPairLog(folder / "pairs.jsonl").read() == [pair]
+
+
+def test_the_questions_are_the_folders_questions_jsonl(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    question = Question("Why?", ("a" * 16,), datetime(2026, 12, 7, tzinfo=UTC))
+    VoiceFolder(folder).questions.append([question])
+    assert JsonlQuestionLog(folder / "questions.jsonl").read() == [question]
 
 
 # Saving.

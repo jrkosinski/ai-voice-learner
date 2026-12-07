@@ -229,6 +229,39 @@ class Document[D]:
         sections = tuple(updated if section is old else section for section in self.sections)
         return replace(self, sections=sections)
 
+    def takes_sections(self) -> bool:
+        """Whether a section can be added at the end: the text doesn't end in an open code block."""
+        return not _scan(self.render()).unclosed
+
+    def with_section(self, title: str, body: str, data: D) -> Document[D]:
+        """Return the document with a section added at the end, after a blank line.
+
+        Every byte before it is kept. The section is numbered after the highest number the others
+        have, if any has one. Its heading and body are written in the document's own line endings,
+        then read back: a section that wouldn't come back as itself, one section with this title,
+        is refused, and so is one that would leave a code block open for the next to fall into.
+        """
+        if any(section.title == title for section in self.sections):
+            raise ValueError(f"a section is titled {title!r} already")
+        text = self.render()
+        nl = "\r\n" if "\r\n" in text else "\n"
+        numbers = [section.number for section in self.sections if section.number is not None]
+        heading = f"## {max(numbers) + 1}. {title}" if numbers else f"## {title}"
+        lines = [heading, "", *body.strip().replace("\r\n", "\n").split("\n")]
+        if text and not text.endswith("\n"):
+            text += nl
+        if text and not text.endswith(("\n\n", "\n\r\n")):
+            text += nl
+        try:
+            read = parse_document(text + "".join(line + nl for line in lines), self.format)
+        except VoiceFormatError as error:
+            raise ValueError(f"the section can't be added: {error}") from error
+        if len(read.sections) != len(self.sections) + 1 or read.sections[-1].title != title:
+            raise ValueError(f"{title!r} wouldn't read back as one section with that title")
+        if _scan(read.sections[-1].text).unclosed:
+            raise ValueError(f"the section {title!r} would end inside a code block left open")
+        return replace(read.with_data(title, data), source=self.source)
+
 
 def _line_end(line: str, fallback: str) -> str:
     """The line's own ending, or `fallback` for a last line that has none."""
