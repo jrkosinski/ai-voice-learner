@@ -28,6 +28,8 @@ its GitHub release notes.
   described and shown by example, each with optional alternatives, which the findings and the cut
   pass include
 - `MemoryWorkspace`: documents and their baselines held in memory, for writing without files
+- `ClaudeCodeModel`: the model on a Claude subscription, through Claude Code run headless, with no
+  API key
 - Recording edits: `learn_from_file` records a person's edits to a document the system wrote, as
   pairs, and moves its baseline on; `learn_from_texts` records them from two texts, read from two
   files or from a git ref with `from_files` and `from_git`

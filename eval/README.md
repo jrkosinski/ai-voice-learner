@@ -56,23 +56,26 @@ the same article.
 task's sources and stops, calling no model.
 
 Every message takes one call to the writer for the cold answer, up to two more for a voice (the
-rewrite and the cut pass) or one for samples, and one or two to the user. The models need Anthropic
-credentials, as the package's do. A first run downloads every source whole before it draws its
-sample; the Elsevier corpus is a zip of about a gigabyte, kept in `~/.cache/ai-voice-learner/`.
+rewrite and the cut pass) or one for samples, and one or two to the user. The models run on the
+person's Claude subscription through Claude Code (`--backend subscription`, the default) and count
+against its usage limit; a long run can reach it. `--backend api` runs them on an API key instead. A
+first run downloads every source whole before it draws its sample; the Elsevier corpus is a zip of
+about a gigabyte, kept in `~/.cache/ai-voice-learner/`.
 
 ### In GitHub Actions
 
 The Eval workflow runs the benchmark from the Actions tab, by hand only. Its form takes the task (or
-both, as two jobs), a voice folder in the repo or samples, the count (20 unless changed), the seed
-and the models. The records go up as an artifact, `prelude-<task>`, without their articles, since
-artifacts on a public repo are public; each record has the article's row and a fingerprint of it
-instead. The summary goes on the run's page, even for a run that breaks off. The data sets are
-cached after the first run of each task, and read from the cache with the Hugging Face Hub switched
-off.
+both, as two jobs), the backend (the subscription unless changed), a voice folder in the repo or
+samples, the count (20 unless changed), the seed and the models. The records go up as an artifact,
+`prelude-<task>`, without their articles, since artifacts on a public repo are public; each record
+has the article's row and a fingerprint of it instead. The summary goes on the run's page, even for
+a run that breaks off. The data sets are cached after the first run of each task, and read from the
+cache with the Hugging Face Hub switched off.
 
-It needs the `eval` environment, with a rule that only main may deploy to it, and the Anthropic key
-as its secret. Without the rule, a workflow changed on any branch of the repo could name the
-environment and read the key.
+It needs the `eval` environment, with a rule that only main may deploy to it, and the credentials as
+its secrets: for the subscription, a token from `claude setup-token`, which signs Claude Code in as
+you; for the API, the key. Without the rule, a workflow changed on any branch of the repo could name
+the environment and read them.
 
 ```sh
 repo=repos/jrkosinski/ai-voice-learner
@@ -80,10 +83,13 @@ gh api -X PUT "$repo/environments/eval" \
   -F "deployment_branch_policy[protected_branches]=false" \
   -F "deployment_branch_policy[custom_branch_policies]=true"
 gh api -X POST "$repo/environments/eval/deployment-branch-policies" -f name=main
-gh secret set ANTHROPIC_API_KEY --env eval --repo jrkosinski/ai-voice-learner
+claude setup-token   # prints a token; paste it below
+gh secret set CLAUDE_CODE_OAUTH_TOKEN --env eval --repo jrkosinski/ai-voice-learner
+gh secret set ANTHROPIC_API_KEY --env eval --repo jrkosinski/ai-voice-learner   # for the API only
 ```
 
-The job checks for the key before it downloads anything.
+The job checks for the credentials its backend needs before it downloads anything, and installs
+Claude Code at a pinned release for the subscription.
 
 A job has six hours, and the benchmark step stops twenty minutes short of them to leave time for
 the upload; a full run with a voice may need most of them. `docs/decisions/0011` says why

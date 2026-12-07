@@ -99,6 +99,15 @@ across calls. If Claude declines, the API runs the request again on a fallback m
 up. Credentials come from `ANTHROPIC_API_KEY` or an `ant auth login` profile. `docs/decisions/0007`
 says why.
 
+`ClaudeCodeModel` is the same model on a Claude subscription, with no API key: it runs Claude Code
+headless (`claude -p`) on the person's own login, and counts against the subscription's usage limit.
+Each call runs confined, in an empty folder of its own: the voice as the system prompt, no tools, no
+MCP servers, the person's settings ignored, no session saved, and an environment with no API keys,
+gateways or other providers in it. It takes the same settings from `voice.toml`. Claude Code is
+named in `VOICE_LEARNER_CLAUDE_CODE`, or found on the PATH or in the VS Code extension, the newest
+that runs first; in CI, a token from `claude setup-token` in `CLAUDE_CODE_OAUTH_TOKEN` stands in for
+the login. `docs/decisions/0016` says why.
+
 ## Writing in a Voice
 
 `draft_into` drafts a new document from a request, and `rewrite_in_place` rewrites one, both in a
