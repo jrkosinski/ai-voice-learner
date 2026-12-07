@@ -89,6 +89,10 @@ class FolderWorkspace:
         _write(path, document_bytes, before_swap=unchanged)
         _write(baseline_path, baseline_bytes)
 
+    def keep_baseline(self, document: str, baseline: Baseline) -> None:
+        """Write the baseline beside the document, whole, without touching the document."""
+        _write(self._baseline_path(document), baseline_to_json(baseline).encode("utf-8"))
+
     def _path(self, document: str) -> Path:
         root = self.root.absolute()
         path = Path(os.path.normpath(root / document))

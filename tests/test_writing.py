@@ -1,6 +1,7 @@
 """Drafting and rewriting in a voice, and the baselines they leave."""
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
@@ -841,3 +842,21 @@ def test_text_put_in_the_cut_prompt_stays_one_quoted_item_each() -> None:
     )
     prompt = model.calls[1][1]
     assert 'two lines, as in "say \\"so\\" here", "x"' in prompt
+
+
+def test_a_baseline_learned_from_keeps_when_and_reads_back() -> None:
+    learned = replace(make_baseline(), learned_at=datetime(2026, 12, 7, 10, tzinfo=UTC))
+    assert baseline_from_json(baseline_to_json(learned)) == learned
+    assert "learned_at" not in json.loads(baseline_to_json(make_baseline()))
+    with pytest.raises(ValueError, match="learned_at"):
+        replace(make_baseline(), learned_at=datetime(2026, 12, 7))
+
+
+def test_a_learned_at_out_of_range_or_not_text_is_refused() -> None:
+    edge = datetime.max.replace(tzinfo=timezone(timedelta(hours=-1)))
+    with pytest.raises(ValueError, match="learned_at"):
+        replace(make_baseline(), learned_at=edge)
+    record = json.loads(baseline_to_json(make_baseline()))
+    record["learned_at"] = 3
+    with pytest.raises(BaselineFormatError, match="learned_at"):
+        baseline_from_json(json.dumps(record))

@@ -28,6 +28,11 @@ its GitHub release notes.
   described and shown by example, each with optional alternatives, which the findings and the cut
   pass include
 - `MemoryWorkspace`: documents and their baselines held in memory, for writing without files
+- Recording edits: `learn_from_file` records a person's edits to a document the system wrote, as
+  pairs, and moves its baseline on; `learn_from_texts` records them from two texts, read from two
+  files or from a git ref with `from_files` and `from_git`
+- The workspace port's `keep_baseline`, writing a baseline without the document, and a baseline's
+  `learned_at`, when a learn last moved it on
 - `rewrite_prompt` and `tagged`: what a rewrite asks the model, and how it marks out a text, for
   code that rewrites with something other than a voice
 

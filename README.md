@@ -12,7 +12,8 @@ turns the patterns that hold up into rules the next draft follows.
 Nothing works end to end yet. Built so far: the tooling, CI and the release pipeline; the pair, the
 record of one correction that everything else learns from; the voice folder the learner reads and
 writes; the model; drafting and rewriting in a voice, as a library; the checks and the cut pass;
-and PRELUDE's benchmark, run against the rewrite. The learner comes in pull requests from here.
+PRELUDE's benchmark, run against the rewrite; and learning's first step, a person's edits recorded
+as pairs. The rest of the learner comes in pull requests from here.
 
 ## Pairs
 
@@ -135,6 +136,45 @@ rewrite keeps the original in its baseline. The path, the permissions and the ti
 before the model is asked. `docs/decisions/0008` says why.
 
 `MemoryWorkspace` keeps documents and baselines in memory, for writing without files.
+
+## Recording Edits
+
+Learning starts by recording what the person changed, as pairs in the voice's `pairs.jsonl`:
+
+```python
+from datetime import UTC, datetime
+from pathlib import Path
+
+from voice_learner.adapters.before_after import from_git
+from voice_learner.adapters.voice_folder import VoiceFolder
+from voice_learner.adapters.workspace_folder import FolderWorkspace
+from voice_learner.core.learning import learn_from_file, learn_from_texts
+from voice_learner.core.pairs import Reason
+
+pairs = VoiceFolder(Path("my-voice")).pairs()
+learn_from_file(
+    "notes/update.md",
+    workspace=FolderWorkspace(Path(".")),
+    log=pairs,
+    now=datetime.now(UTC),
+    reason=Reason(text="too wordy"),
+)
+
+before, after, context = from_git(Path("."), "notes/plan.md", "HEAD")
+learn_from_texts(before, after, log=pairs, now=datetime.now(UTC), context=context)
+```
+
+`learn_from_file` diffs a document the system wrote against its baseline, records the change, then
+moves the baseline on to the text it read, writing only the baseline: the next learn records only
+what changed since. `learn_from_texts` takes a before and an after made anywhere: two files
+(`from_files`), or a file at a git ref and as it is now (`from_git`), for a repo that commits a
+draft before editing it. The ref is recorded as its commit.
+
+Each changed paragraph is one pair, a heading or a list item included: an edit, a paragraph cut
+(nothing after) or one added (nothing before). Code, tables and comments aren't paragraphs, and a
+paragraph only moved or rewrapped isn't a change; one moved and edited is an edit. A reason, if
+given, goes with every pair of the learn, and a pair says whether its before was the model's text or
+the person's own. The record keeps each pair once. `docs/decisions/0015` says why.
 
 ## Checks and the Cut Pass
 

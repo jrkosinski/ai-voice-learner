@@ -41,3 +41,10 @@ class Workspace(Protocol):
         Failures are `WritingError`.
         """
         ...
+
+    def keep_baseline(self, document: str, baseline: Baseline) -> None:
+        """Keep a new baseline beside the document, leaving the document itself alone.
+
+        A learn moves a baseline on this way. A failure to write it is an `OSError`.
+        """
+        ...

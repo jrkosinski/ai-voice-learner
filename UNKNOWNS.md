@@ -4,6 +4,17 @@ What's open, newest first, dated.
 
 ## 2026-12-07
 
+- **A paragraph is the unit of an edit.** Two edits in one paragraph are one pair, and an edit that
+  joins or splits paragraphs is a cut and an addition. Whether the learner needs finer pieces shows
+  once it reads the pairs
+- **A paragraph added is in the record with nothing before it.** It's the person's writing more
+  than an edit of the model's; the learner has to tell the two apart
+- **A baseline moved on no longer holds the model's draft.** The draft lives on in the pairs
+  recorded from it
+- **A paragraph moved far and edited is lost as an edit.** Pairing looks a hundred places either
+  way; one moved further is recorded as a cut and an addition. A reformat that edits a word in
+  every item of a 1,500-item list takes a few seconds
+
 - **A loose pattern is only as good as the model's reading of it.** The cut pass looks for it from
   its description and examples; how often it finds one, and how often it finds one that isn't
   there, shows on the first live runs. A voice with the cut pass off never looks for it
