@@ -15,7 +15,7 @@ import re
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Literal
 
 HEADING = re.compile(r"##(?:[ \t](.*))?")
 FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
@@ -38,34 +38,73 @@ def _check_text(value: str, what: str) -> None:
 
 
 @dataclass(frozen=True, slots=True)
-class Check:
-    """What plain code can test a draft for: words it mustn't use, patterns it mustn't match."""
+class Banned:
+    """One thing the voice doesn't say, and what it says instead.
+
+    It's one of three kinds. A word or phrase (`words`, with any other forms of it) and a pattern
+    (`pattern`, a regular expression) are things plain code finds. A loose pattern, too loose for
+    a regular expression, has neither: its `description` says what it is and its `examples` show
+    it, at least one, and the model looks for it. A description may also say what a pattern
+    matches; a word takes none, and only a loose pattern takes examples. `alternatives` are what
+    the voice says instead, any number of them or none.
+    """
 
     words: tuple[str, ...] = ()
-    patterns: tuple[str, ...] = ()
+    pattern: str | None = None
+    description: str | None = None
+    examples: tuple[str, ...] = ()
+    alternatives: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        """Refuse an empty check, a blank word, and a pattern that's broken or matches nothing."""
-        if not self.words and not self.patterns:
-            raise ValueError("a check needs words, patterns or both")
+        """Refuse an entry that isn't one thing clearly, or text that can't be found."""
+        for name in ("words", "examples", "alternatives"):
+            value = getattr(self, name)
+            if not isinstance(value, tuple) or not all(isinstance(item, str) for item in value):
+                raise ValueError(f"{name} must be a tuple of text")
+        for name in ("pattern", "description"):
+            if getattr(self, name) is not None and not isinstance(getattr(self, name), str):
+                raise ValueError(f"{name} must be text")
+        if self.words and self.pattern is not None:
+            raise ValueError("a banned entry is a word or a pattern, not both")
+        if self.words and (self.description is not None or self.examples):
+            raise ValueError("a banned word takes no description or examples; a loose pattern does")
+        if self.pattern is not None and self.examples:
+            raise ValueError("a banned pattern takes no examples; a loose pattern does")
+        if not self.words and self.pattern is None and not (self.description and self.examples):
+            raise ValueError(
+                "a banned entry needs a word, a pattern, or a description with an example"
+            )
         for word in self.words:
             _check_text(word, "words")
             if not word.strip():
                 raise ValueError("a word needs a character other than a space in it")
-        for pattern in self.patterns:
-            _check_text(pattern, "patterns")
-            try:
-                compiled = re.compile(pattern)
-            except re.error as error:
-                raise ValueError(f"pattern {pattern!r} doesn't compile: {error}") from error
-            if any(
-                match.start() == match.end()
-                for probe in ("", " ", "a", "a b.\n")
-                for match in compiled.finditer(probe)
-            ):
-                raise ValueError(
-                    f"pattern {pattern!r} can match empty text, and would be found everywhere"
-                )
+        if self.pattern is not None:
+            _check_pattern(self.pattern)
+        if self.description is not None:
+            _check_text(self.description.strip(), "description")
+        for value in (*self.examples, *self.alternatives):
+            _check_text(value.strip(), "examples and alternatives")
+
+    @property
+    def kind(self) -> Literal["word", "pattern", "loose"]:
+        """Which of the three kinds the entry is."""
+        if self.words:
+            return "word"
+        return "pattern" if self.pattern is not None else "loose"
+
+
+def _check_pattern(pattern: str) -> None:
+    _check_text(pattern, "pattern")
+    try:
+        compiled = re.compile(pattern)
+    except re.error as error:
+        raise ValueError(f"pattern {pattern!r} doesn't compile: {error}") from error
+    if any(
+        match.start() == match.end()
+        for probe in ("", " ", "a", "a b.\n")
+        for match in compiled.finditer(probe)
+    ):
+        raise ValueError(f"pattern {pattern!r} can match empty text, and would be found everywhere")
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,18 +123,20 @@ class Evidence:
 
 @dataclass(frozen=True, slots=True)
 class RuleData:
-    """The system's data about a rule: pinned by the person, a check, the evidence so far."""
+    """The system's data about a rule: pinned by the person, what it bans, the evidence so far."""
 
     pinned: bool = False
-    check: Check | None = None
+    banned: tuple[Banned, ...] = ()
     evidence: Evidence = Evidence()
 
     def __post_init__(self) -> None:
         """Refuse values that couldn't be written and read back."""
         if type(self.pinned) is not bool:
             raise ValueError("pinned must be true or false")
-        if self.check is not None and not isinstance(self.check, Check):
-            raise ValueError("check must be a Check")
+        if not isinstance(self.banned, tuple) or not all(
+            isinstance(entry, Banned) for entry in self.banned
+        ):
+            raise ValueError("banned must be a tuple of banned entries")
         if not isinstance(self.evidence, Evidence):
             raise ValueError("evidence must be an Evidence")
 
@@ -348,19 +389,16 @@ def _bool(table: dict[str, Any], key: str, title: str) -> bool:
 
 
 def _read_rule(table: dict[str, Any], title: str) -> RuleData:
-    _only(table, {"pinned", "check", "evidence"}, title)
-    check: Check | None = None
+    _only(table, {"pinned", "banned", "evidence"}, title)
+    banned: list[Banned] = []
     evidence = Evidence()
     try:
-        if "check" in table:
-            raw = table["check"]
-            if not isinstance(raw, dict):
-                raise VoiceFormatError(f"{title!r}: check must be a table")
-            _only(raw, {"words", "patterns"}, title, " in the check")
-            check = Check(
-                words=_texts(raw.get("words", []), title, "words"),
-                patterns=_texts(raw.get("patterns", []), title, "patterns"),
-            )
+        raw_banned = table.get("banned", [])
+        if not isinstance(raw_banned, list) or not all(
+            isinstance(entry, dict) for entry in raw_banned
+        ):
+            raise VoiceFormatError(f"{title!r}: banned entries must be tables, each [[banned]]")
+        banned = [_read_banned(entry, title) for entry in raw_banned]
         if "evidence" in table:
             raw = table["evidence"]
             if not isinstance(raw, dict):
@@ -371,7 +409,33 @@ def _read_rule(table: dict[str, Any], title: str) -> RuleData:
         raise
     except ValueError as error:
         raise VoiceFormatError(f"{title!r}: {error}") from error
-    return RuleData(pinned=_bool(table, "pinned", title), check=check, evidence=evidence)
+    return RuleData(pinned=_bool(table, "pinned", title), banned=tuple(banned), evidence=evidence)
+
+
+def _read_banned(raw: dict[str, Any], title: str) -> Banned:
+    for key in ("pinned", "evidence"):
+        if key in raw:
+            raise VoiceFormatError(
+                f"{title!r}: {key} goes before the first [[banned]] entry; TOML reads any key "
+                "after one as part of it"
+            )
+    _only(raw, {"word", "pattern", "description", "examples", "alternatives"}, title, " in banned")
+    for key in ("pattern", "description"):
+        if key in raw and not isinstance(raw[key], str):
+            raise VoiceFormatError(f"{title!r}: {key} must be text")
+    return Banned(
+        words=_one_or_more(raw, "word", title),
+        pattern=raw.get("pattern"),
+        description=raw.get("description"),
+        examples=_one_or_more(raw, "examples", title),
+        alternatives=_one_or_more(raw, "alternatives", title),
+    )
+
+
+def _one_or_more(raw: dict[str, Any], key: str, title: str) -> tuple[str, ...]:
+    """A key that holds one text or a list of them."""
+    value = raw.get(key, [])
+    return (value,) if isinstance(value, str) else _texts(value, title, key)
 
 
 def _read_claim(table: dict[str, Any], title: str) -> ClaimData:
@@ -407,17 +471,25 @@ def _write_rule(data: RuleData, nl: str) -> str:
     lines = []
     if data.pinned:
         lines.append("pinned = true")
-    if data.check is not None:
-        parts = []
-        if data.check.words:
-            parts.append(f"words = {_list(data.check.words)}")
-        if data.check.patterns:
-            parts.append(f"patterns = {_list(data.check.patterns)}")
-        lines.append("check = { " + ", ".join(parts) + " }")
     if data.evidence != Evidence():
         lines.append(
             f"evidence = {{ for = {data.evidence.supporting}, against = {data.evidence.against} }}"
         )
+    for entry in data.banned:
+        if lines:
+            lines.append("")
+        lines.append("[[banned]]")
+        if entry.words:
+            word = _string(entry.words[0]) if len(entry.words) == 1 else _list(entry.words)
+            lines.append(f"word = {word}")
+        if entry.pattern is not None:
+            lines.append(f"pattern = {_string(entry.pattern)}")
+        if entry.description is not None:
+            lines.append(f"description = {_string(entry.description)}")
+        if entry.examples:
+            lines.append(f"examples = {_list(entry.examples)}")
+        if entry.alternatives:
+            lines.append(f"alternatives = {_list(entry.alternatives)}")
     return "".join(line + nl for line in lines)
 
 

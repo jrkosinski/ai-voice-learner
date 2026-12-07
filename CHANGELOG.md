@@ -22,8 +22,11 @@ its GitHub release notes.
   `voice.toml`
 - Drafting and rewriting in a voice, as a library: `draft_into` and `rewrite_in_place`, with the
   voice as a cached system prompt and a baseline of what the model wrote kept in `.voice/`
-- `check`, the rules' declared checks run by plain code, and the cut pass: a second model call
-  after every draft or rewrite that only cuts, switched per voice in `voice.toml`
+- `check`, the rules' banned words and patterns found by plain code, and the cut pass: a second
+  model call after every draft or rewrite that only cuts, switched per voice in `voice.toml`
+- Banned entries in a rule's `voice` block: a word or phrase, a pattern, or a loose pattern
+  described and shown by example, each with optional alternatives, which the findings and the cut
+  pass include
 - `MemoryWorkspace`: documents and their baselines held in memory, for writing without files
 - `rewrite_prompt` and `tagged`: what a rewrite asks the model, and how it marks out a text, for
   code that rewrites with something other than a voice

@@ -1,6 +1,8 @@
 # 0009: Code Checks What It Can, and a Second Pass Only Cuts
 
-Decided 2026-12-05; the cut pass after every draft was decided in the plan.
+Decided 2026-12-05; the cut pass after every draft was decided in the plan. Decision 0014 replaced
+the declared check with banned entries, which add alternatives and loose patterns to what the cut
+pass gets.
 
 ## Decision
 

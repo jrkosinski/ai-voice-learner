@@ -70,7 +70,15 @@ The ban covers punctuation inside text. A `---` on a line of its own is a Markdo
 a divider between sections, and is layout; it's allowed.
 
 ```voice
-check = { patterns = ["\u2014", "\\w(?:[ \\t]+-{2,3}[ \\t]+|-{2,3})\\w"] }
+[[banned]]
+pattern = "\u2014"
+description = "an em-dash"
+alternatives = ["a comma", "a colon", "parentheses", "a sentence restructured"]
+
+[[banned]]
+pattern = "\\w(?:[ \\t]+-{2,3}[ \\t]+|-{2,3})\\w"
+description = "two or three hyphens standing in for an em-dash"
+alternatives = ["a comma", "a colon", "parentheses", "a sentence restructured"]
 ```
 
 ## 5. Contractions
@@ -309,7 +317,53 @@ vocabulary; Britishisms need watching separately.
 Apply to new writing. Not worth going back to strip from documents already published.
 
 ```voice
-check = { words = ["load-bearing", "genuinely", "whilst", "amongst", "fortnight"], patterns = ["\\bnothing else\\b", ",\\s+and\\s+(?:nothing|no one|nobody)\\b", ",\\s+so\\b"] }
+[[banned]]
+word = "load-bearing"
+
+[[banned]]
+word = "genuinely"
+
+[[banned]]
+word = "whilst"
+alternatives = ["while"]
+
+[[banned]]
+word = "amongst"
+alternatives = ["among"]
+
+[[banned]]
+word = "fortnight"
+alternatives = ["two weeks"]
+
+[[banned]]
+pattern = "\\bnothing else\\b"
+description = "a sweeping negative the writer hasn't checked"
+alternatives = ["only", "name what was ruled out"]
+
+[[banned]]
+pattern = ",\\s+and\\s+(?:nothing|no one|nobody)\\b"
+description = "a closing clause with a sweeping negative about everything or everyone else"
+alternatives = ["end the sentence at the comma"]
+
+[[banned]]
+pattern = ",\\s+so\\b"
+description = "a comma, then so and what follows from it"
+alternatives = ["end the sentence at the comma", "a semicolon"]
+
+[[banned]]
+description = "land as a verb, which hides who did what"
+examples = ["the announcement lands", "the work landed"]
+alternatives = ["published", "posted", "sent", "agreed", "arrives"]
+
+[[banned]]
+description = "carry as a verb, standing in for a plainer one"
+examples = ["each project folder carries a README", "the heading carries the stakes"]
+alternatives = ["has", "holds", "includes", "states", "shows", "pays for", "means"]
+
+[[banned]]
+description = "an invented everyday moment standing for normal use"
+examples = ["an ordinary Tuesday when nobody's watching", "a Monday morning when the dashboard is red"]
+alternatives = ["what fails, and when, in plain terms"]
 ```
 
 ## 11. Cut the Clause That Defends the Clause

@@ -1,23 +1,27 @@
-"""`check`: a voice's declared checks, run over a text by plain code.
+"""`check`: a voice's banned words, phrases and patterns, found in a text by plain code.
 
-A rule can declare words a text mustn't use and patterns it mustn't match (its `voice` block's
-`check`). Words are found whole and in any case: "genuinely" catches "Genuinely" and not
-"genuineness"; a hyphen counts as part of a word, and "load-bearing" is one. A word's edges are
+A rule's `voice` block can ban words and phrases, patterns, and loose patterns (its `[[banned]]`
+entries). Code finds the first two; a loose pattern, described and shown by example, is the model's
+to find in the cut pass. Words are found whole and in any case: "genuinely" catches "Genuinely" and
+not "genuineness"; a hyphen counts as part of a word, and "load-bearing" is one. A word's edges are
 held to that only where they're letters or digits: "e.g." is found in "e.g.this", and "--" in
-"x--y". The spaces in a phrase match any run of spaces or a line break. Patterns are regular
-expressions, matched as written.
+"x--y". The spaces in a phrase match any run of spaces or a line break. A word's forms are found
+together, the longest first, and a place is found once. Patterns are regular expressions, matched as
+written. A finding says what the voice says instead, when the entry does.
 
 Only prose is checked. Code blocks fenced with backticks or tildes, in a list or a quote too, and
 code spans, a line break inside one included, are skipped: a code sample isn't prose. So are link
 targets, URLs and HTML tags. A code block marked only by its indent, with no fence, is checked as
 prose; telling one from an indented paragraph takes a full Markdown parser.
 
-The model judges the rules that declare nothing; this module needs no model.
+The model judges what code can't: loose patterns, and the rules that ban nothing. This module needs
+no model.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from voice_learner.core.documents import LINE
@@ -49,23 +53,24 @@ class Finding:
     line: int
     found: str
     reason: str
+    alternatives: tuple[str, ...] = ()
 
 
 def check(voice: Voice, text: str) -> list[Finding]:
-    """Every place the text breaks a declared check, in the order they appear."""
+    """Every place the text uses a banned word, phrase or pattern, in the order they appear."""
     skipped = bytearray(len(text))
     for start, end in _not_prose(text):
         skipped[start:end] = b"\x01" * (end - start)
     found: list[tuple[int, Finding]] = []
     for section in voice.rules.sections:
-        rule_check = section.data.check
-        if rule_check is None:
-            continue
-        searches = [(_word(word), f"uses '{word.strip()}'") for word in rule_check.words]
-        searches += [
-            (re.compile(pattern), f"matches '{pattern}'") for pattern in rule_check.patterns
-        ]
-        for search, reason in searches:
+        for entry in section.data.banned:
+            if entry.words:
+                search, describe = _words(entry.words)
+            elif entry.pattern is not None:
+                search = re.compile(entry.pattern)
+                describe = _always(entry.description or f"matches '{entry.pattern}'")
+            else:
+                continue
             position = 0
             while (match := search.search(text, position)) is not None:
                 start, end = match.span()
@@ -73,9 +78,36 @@ def check(voice: Voice, text: str) -> list[Finding]:
                     position = start + 1
                     continue
                 line = text.count("\n", 0, start) + 1
-                found.append((start, Finding(section.title, line, match.group(0), reason)))
+                finding = Finding(
+                    section.title, line, match.group(0), describe(match), entry.alternatives
+                )
+                found.append((start, finding))
                 position = end
     return [finding for _, finding in sorted(found, key=lambda item: item[0])]
+
+
+def _always(reason: str) -> Callable[[re.Match[str]], str]:
+    """The same reason for every match."""
+
+    def describe(_match: re.Match[str]) -> str:
+        return reason
+
+    return describe
+
+
+def _words(forms: tuple[str, ...]) -> tuple[re.Pattern[str], Callable[[re.Match[str]], str]]:
+    """One search for every form of a word, longest first, and the reason for a match."""
+    ordered = sorted(forms, key=lambda form: len(form.strip()), reverse=True)
+    search = re.compile(
+        "|".join(f"(?P<f{index}>{_word(form).pattern})" for index, form in enumerate(ordered)),
+        re.IGNORECASE,
+    )
+
+    def describe(match: re.Match[str]) -> str:
+        index = int((match.lastgroup or "f0")[1:])
+        return f"uses '{ordered[index].strip()}'"
+
+    return search, describe
 
 
 def _word(word: str) -> re.Pattern[str]:

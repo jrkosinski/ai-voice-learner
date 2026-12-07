@@ -5,7 +5,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from voice_learner.core.documents import (
-    Check,
+    Banned,
     ClaimData,
     Evidence,
     RuleData,
@@ -33,8 +33,19 @@ A short list.
 
 ```voice
 pinned = true
-check = { words = ["load-bearing", "genuinely"], patterns = ["\\\\bso\\\\b"] }
 evidence = { for = 4, against = 1 }
+
+[[banned]]
+word = "load-bearing"
+
+[[banned]]
+pattern = "\\\\bso\\\\b"
+description = "so as a filler"
+alternatives = ["cut it", "therefore"]
+
+[[banned]]
+description = "a trailing 'X, not Y'"
+examples = ["measured, not assumed", "written, not guessed"]
 ```
 
 ## Contractions
@@ -73,8 +84,28 @@ def test_a_rule_with_no_block_has_the_default_data() -> None:
 def test_a_voice_block_is_read_as_the_rules_data() -> None:
     assert parse_rules(RULES).section("Banned Words").data == RuleData(
         pinned=True,
-        check=Check(words=("load-bearing", "genuinely"), patterns=(r"\bso\b",)),
+        banned=(
+            Banned(words=("load-bearing",)),
+            Banned(
+                pattern=r"\bso\b",
+                description="so as a filler",
+                alternatives=("cut it", "therefore"),
+            ),
+            Banned(
+                description="a trailing 'X, not Y'",
+                examples=("measured, not assumed", "written, not guessed"),
+            ),
+        ),
         evidence=Evidence(supporting=4, against=1),
+    )
+
+
+def test_a_banned_words_forms_can_share_one_entry() -> None:
+    text = (
+        '## A\n\n```voice\n[[banned]]\nword = ["carry", "carries"]\nalternatives = ["has"]\n```\n'
+    )
+    assert parse_rules(text).section("A").data.banned == (
+        Banned(words=("carry", "carries"), alternatives=("has",)),
     )
 
 
@@ -106,17 +137,21 @@ def test_a_missing_rule_is_a_key_error() -> None:
         ("## A\n\n```voice\npinned = \n```\n", "TOML"),
         ("## A\n\n```voice\nmood = 'sunny'\n```\n", "mood"),
         ("## A\n\n```voice\npinned = 'yes'\n```\n", "pinned"),
-        ("## A\n\n```voice\ncheck = { words = 'one' }\n```\n", "words"),
-        ("## A\n\n```voice\ncheck = { colours = ['red'] }\n```\n", "colours"),
-        ("## A\n\n```voice\ncheck = {}\n```\n", "check"),
-        ("## A\n\n```voice\ncheck = { words = [''] }\n```\n", "words"),
-        ("## A\n\n```voice\ncheck = { patterns = ['(unclosed'] }\n```\n", "pattern"),
+        ("## A\n\n```voice\n[[banned]]\nword = 3\n```\n", "word"),
+        ("## A\n\n```voice\n[[banned]]\ncolour = 'red'\n```\n", "colour"),
+        ("## A\n\n```voice\n[[banned]]\n```\n", "banned"),
+        ("## A\n\n```voice\n[[banned]]\nword = ''\n```\n", "word"),
+        ("## A\n\n```voice\n[[banned]]\npattern = '(unclosed'\n```\n", "pattern"),
+        ("## A\n\n```voice\n[[banned]]\nword = 'a'\npattern = 'b'\n```\n", "both"),
+        ("## A\n\n```voice\n[[banned]]\ndescription = 'loose'\n```\n", "example"),
+        ("## A\n\n```voice\n[[banned]]\nword = 'a'\nalternatives = 3\n```\n", "alternatives"),
+        ("## A\n\n```voice\n[[banned]]\nword = 'a'\ndescription = 3\n```\n", "description"),
         ("## A\n\n```voice\nevidence = { for = -1 }\n```\n", "evidence"),
         ("## A\n\n```voice\nevidence = { for = true }\n```\n", "evidence"),
         ("## A\n\n```voice\nevidence = { maybe = 2 }\n```\n", "maybe"),
-        ("## A\n\n```voice\ncheck = 3\n```\n", "check"),
+        ("## A\n\n```voice\nbanned = 3\n```\n", "banned"),
         ("## A\n\n```voice\nevidence = 3\n```\n", "evidence"),
-        ('## A\n\n```voice\ncheck = { words = ["\\ud800"] }\n```\n', "TOML"),
+        ('## A\n\n```voice\n[[banned]]\nword = "\\ud800"\n```\n', "TOML"),
     ],
     ids=[
         "an empty title",
@@ -128,15 +163,19 @@ def test_a_missing_rule_is_a_key_error() -> None:
         "a block that isn't TOML",
         "an unknown key",
         "pinned that isn't true or false",
-        "words that aren't a list",
-        "an unknown key in the check",
-        "an empty check",
+        "a word that isn't text",
+        "an unknown key in a banned entry",
+        "an empty banned entry",
         "an empty word",
         "a pattern that doesn't compile",
+        "a word and a pattern in one entry",
+        "a loose pattern with no example",
+        "alternatives that aren't a list",
+        "a description that isn't text",
         "negative evidence",
         "evidence that's a boolean",
         "an unknown key in the evidence",
-        "a check that isn't a table",
+        "banned entries that aren't tables",
         "evidence that isn't a table",
         "a lone surrogate",
     ],
@@ -171,10 +210,10 @@ def test_new_data_replaces_only_the_rules_block() -> None:
     data = RuleData(pinned=True, evidence=Evidence(supporting=5, against=1))
     updated = rules.with_data("Banned Words", data)
     assert updated.section("Banned Words").data == data
-    assert updated.render() == RULES.replace(
-        'pinned = true\ncheck = { words = ["load-bearing", "genuinely"], '
-        'patterns = ["\\\\bso\\\\b"] }\nevidence = { for = 4, against = 1 }\n',
-        "pinned = true\nevidence = { for = 5, against = 1 }\n",
+    start = RULES.index("pinned = true\nevidence")
+    end = RULES.index("```", start)
+    assert updated.render() == (
+        RULES[:start] + "pinned = true\nevidence = { for = 5, against = 1 }\n" + RULES[end:]
     )
 
 
@@ -189,7 +228,8 @@ def test_data_for_a_rule_with_no_block_adds_one_at_the_end_of_the_rule() -> None
 def test_adding_data_and_taking_it_away_leaves_the_text_as_it_was(title: str) -> None:
     rules = parse_rules(RULES)
     original = rules.section(title).data
-    there = rules.with_data(title, RuleData(pinned=True, check=Check(words=("whilst",))))
+    data = RuleData(pinned=True, banned=(Banned(words=("whilst",), alternatives=("while",)),))
+    there = rules.with_data(title, data)
     back = there.with_data(title, RuleData()).with_data(title, original)
     assert back.render() == RULES
 
@@ -204,7 +244,12 @@ def test_data_added_to_a_last_rule_with_no_final_newline_comes_off_cleanly() -> 
 def test_written_data_reads_back_the_same() -> None:
     data = RuleData(
         pinned=True,
-        check=Check(words=("naïve", 'say "so"', "back\\slash"), patterns=("—", r"\s--\s")),
+        banned=(
+            Banned(words=("naïve", 'say "so"', "back\\slash")),
+            Banned(pattern="—", description="an em-dash", alternatives=("a comma", "a colon")),
+            Banned(pattern=r"\s--\s"),
+            Banned(description="a loose one", examples=("as in this",), alternatives=("plainly",)),
+        ),
         evidence=Evidence(supporting=12, against=3),
     )
     text = parse_rules(RULES).with_data("Contractions", data).render()
@@ -212,7 +257,7 @@ def test_written_data_reads_back_the_same() -> None:
 
 
 def test_written_data_holds_no_non_ascii_character() -> None:
-    data = RuleData(check=Check(patterns=("—", "\U0001f600")))
+    data = RuleData(banned=(Banned(pattern="—"), Banned(pattern="\U0001f600")))
     block = parse_rules(RULES).with_data("Contractions", data).section("Contractions").text
     assert block.isascii()
 
@@ -229,17 +274,65 @@ def test_default_data_for_a_rule_with_no_block_changes_nothing() -> None:
 @pytest.mark.parametrize("pattern", ["x*", "(?m)[ \\t]*$", "\\b", ""])
 def test_a_pattern_that_can_match_empty_text_is_refused(pattern: str) -> None:
     with pytest.raises(ValueError, match="pattern"):
-        Check(patterns=(pattern,))
+        Banned(pattern=pattern)
 
 
 def test_a_word_of_spaces_alone_is_refused() -> None:
     with pytest.raises(ValueError, match="other than a space"):
-        Check(words=(" ",))
+        Banned(words=(" ",))
 
 
 def test_a_word_that_isnt_valid_unicode_is_refused() -> None:
     with pytest.raises(ValueError, match="Unicode"):
-        Check(words=("\ud800",))
+        Banned(words=("\ud800",))
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: Banned(),
+        lambda: Banned(words=("a",), pattern="b"),
+        lambda: Banned(description="loose"),
+        lambda: Banned(examples=("an example",)),
+        lambda: Banned(words=("a",), description=" "),
+        lambda: Banned(words=("a",), alternatives=("",)),
+        lambda: Banned(description="loose", examples=(" ",)),
+        lambda: Banned(words=("a",), alternatives="b"),  # type: ignore[arg-type]
+        lambda: Banned(words=("a",), description="a word needs none"),
+        lambda: Banned(words=("a",), examples=("an example",)),
+        lambda: Banned(pattern="x", examples=("an example",)),
+        lambda: Banned(pattern="x", description=3),  # type: ignore[arg-type]
+        lambda: Banned(pattern=3),  # type: ignore[arg-type]
+        lambda: Banned(words=("a", 3)),  # type: ignore[arg-type]
+    ],
+    ids=[
+        "nothing banned",
+        "a word and a pattern",
+        "a description with no example",
+        "an example with no description",
+        "a blank description",
+        "an empty alternative",
+        "a blank example",
+        "alternatives as one text",
+        "a description on a word",
+        "examples on a word",
+        "examples on a pattern",
+        "a description that isn't text",
+        "a pattern that isn't text",
+        "a word that isn't text",
+    ],
+)
+def test_a_banned_entry_that_isnt_one_thing_clearly_is_refused(make: object) -> None:
+    with pytest.raises(ValueError):  # noqa: PT011
+        make()  # type: ignore[operator]
+
+
+def test_a_banned_entry_says_what_kind_it_is() -> None:
+    assert Banned(words=("whilst",)).kind == "word"
+    assert Banned(pattern=r",\s+so\b").kind == "pattern"
+    assert Banned(
+        description="a trailing 'X, not Y'", examples=("measured, not assumed",)
+    ).kind == ("loose")
 
 
 def test_the_document_remembers_the_text_it_was_read_from() -> None:
@@ -276,7 +369,7 @@ def test_the_essence_reads_its_claims_and_their_data() -> None:
     [
         ("unifies = 'Fewer Words'", "unifies"),
         ("unifies = ['']", "unifies"),
-        ("check = {}", "check"),
+        ("banned = []", "banned"),
     ],
 )
 def test_a_claim_takes_only_its_own_keys(block: str, message: str) -> None:
@@ -371,7 +464,8 @@ def test_a_number_needs_a_space_after_its_dot(heading: str, number: int | None, 
         lambda: ClaimData(unifies=("\ud800",)),
         lambda: ClaimData(pinned="yes"),  # type: ignore[arg-type]
         lambda: RuleData(pinned="yes"),  # type: ignore[arg-type]
-        lambda: RuleData(check="load-bearing"),  # type: ignore[arg-type]
+        lambda: RuleData(banned="load-bearing"),  # type: ignore[arg-type]
+        lambda: RuleData(banned=("load-bearing",)),  # type: ignore[arg-type]
         lambda: RuleData(evidence=3),  # type: ignore[arg-type]
         lambda: ClaimData(unifies=(3,)),  # type: ignore[arg-type]
     ],
@@ -380,7 +474,8 @@ def test_a_number_needs_a_space_after_its_dot(heading: str, number: int | None, 
         "a lone surrogate",
         "claim pinned that isn't a bool",
         "rule pinned too",
-        "a check that isn't a Check",
+        "banned that isn't entries",
+        "a banned entry that isn't a Banned",
         "evidence that isn't an Evidence",
         "a name that isn't text",
     ],
@@ -406,3 +501,20 @@ def test_unchanged_data_leaves_the_block_as_the_person_wrote_it() -> None:
 def test_taking_out_a_block_keeps_the_paragraphs_around_it_apart() -> None:
     text = "## A\n\nFirst para.\n\n```voice\npinned = true\n```\nSecond para.\n"
     assert parse_rules(text).without_blocks() == "## A\n\nFirst para.\n\nSecond para.\n"
+
+
+def test_one_alternative_or_example_can_be_written_as_plain_text() -> None:
+    text = (
+        '## A\n\n```voice\n[[banned]]\nword = "whilst"\nalternatives = "while"\n\n'
+        '[[banned]]\ndescription = "loose"\nexamples = "one example"\n```\n'
+    )
+    assert parse_rules(text).section("A").data.banned == (
+        Banned(words=("whilst",), alternatives=("while",)),
+        Banned(description="loose", examples=("one example",)),
+    )
+
+
+def test_a_rules_own_keys_after_a_banned_entry_say_where_they_go() -> None:
+    text = '## A\n\n```voice\n[[banned]]\nword = "whilst"\npinned = true\n```\n'
+    with pytest.raises(VoiceFormatError, match="before the first"):
+        parse_rules(text)

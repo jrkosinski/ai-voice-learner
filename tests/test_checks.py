@@ -7,20 +7,38 @@ import pytest
 
 from voice_learner.adapters.voice_folder import VoiceFolder
 from voice_learner.core.checks import Finding, check
-from voice_learner.core.documents import Check, RuleData, parse_essence, parse_rules
+from voice_learner.core.documents import Banned, RuleData, parse_essence, parse_rules
 from voice_learner.core.voice import Settings, Voice
 
 RULES = """\
 ## Banned Words
 
 ```voice
-check = { words = ["genuinely", "load-bearing", "nothing else"], patterns = [",\\\\s+so\\\\b"] }
+[[banned]]
+word = "genuinely"
+
+[[banned]]
+word = "load-bearing"
+
+[[banned]]
+word = "nothing else"
+alternatives = ["only"]
+
+[[banned]]
+pattern = ",\\\\s+so\\\\b"
+
+[[banned]]
+description = "a trailing 'X, not Y'"
+examples = ["measured, not assumed"]
 ```
 
 ## No Em-dashes
 
 ```voice
-check = { patterns = ["\\u2014"] }
+[[banned]]
+pattern = "\\u2014"
+description = "an em-dash"
+alternatives = ["a comma", "a colon"]
 ```
 
 ## Contractions
@@ -66,6 +84,26 @@ def test_a_pattern_is_found_as_written() -> None:
         ("No Em-dashes", "—"),
     ]
     assert findings[0].reason == "matches ',\\s+so\\b'"
+    assert findings[1].reason == "an em-dash"
+
+
+def test_a_finding_carries_the_alternatives() -> None:
+    findings = check(make_voice(), "A summary and nothing else. A \u2014 dash.")
+    assert [finding.alternatives for finding in findings] == [("only",), ("a comma", "a colon")]
+    assert check(make_voice(), "It is genuinely so.")[0].alternatives == ()
+
+
+def test_each_form_of_a_banned_word_is_found() -> None:
+    voice = voice_with(Banned(words=("carry", "carries"), alternatives=("has",)))
+    findings = check(voice, "It carries a box; they carry two.")
+    assert [(finding.found, finding.reason) for finding in findings] == [
+        ("carries", "uses 'carries'"),
+        ("carry", "uses 'carry'"),
+    ]
+
+
+def test_a_loose_pattern_is_the_models_to_find() -> None:
+    assert check(make_voice(), "It was measured, not assumed.") == []
 
 
 def test_findings_come_in_the_order_they_appear() -> None:
@@ -104,9 +142,9 @@ def test_the_example_voice_catches_its_own_banned_words_and_dashes() -> None:
 # Edges the review found.
 
 
-def voice_with(words: tuple[str, ...] = (), patterns: tuple[str, ...] = ()) -> Voice:
+def voice_with(*banned: Banned) -> Voice:
     voice = make_voice("## Rule\n\nText.\n")
-    data = RuleData(check=Check(words=words, patterns=patterns))
+    data = RuleData(banned=banned)
     return Voice(voice.settings, voice.rules.with_data("Rule", data), voice.essence, voice.examples)
 
 
@@ -159,7 +197,7 @@ def test_a_phrase_is_found_across_a_line_break_or_a_double_space(text: str) -> N
 def test_a_word_edged_with_punctuation_or_space_is_found_next_to_letters(
     word: str, text: str
 ) -> None:
-    assert len(check(voice_with(words=(word,)), text)) == 1
+    assert len(check(voice_with(Banned(words=(word,))), text)) == 1
 
 
 def test_a_byte_order_mark_doesnt_hide_the_first_fence() -> None:
@@ -193,3 +231,12 @@ def test_links_and_html_arent_checked_as_prose(text: str) -> None:
 def test_a_links_text_is_checked() -> None:
     findings = check(make_voice(), "See [genuinely good](https://example.com).")
     assert [finding.found for finding in findings] == ["genuinely"]
+
+
+def test_overlapping_forms_of_one_word_are_one_finding() -> None:
+    voice = voice_with(Banned(words=("carry", "carry on")))
+    findings = check(voice, "We carry on, and they Carry the rest.")
+    assert [(finding.found, finding.reason) for finding in findings] == [
+        ("carry on", "uses 'carry on'"),
+        ("Carry", "uses 'carry'"),
+    ]
