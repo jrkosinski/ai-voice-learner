@@ -64,8 +64,8 @@ def hunks(before: str, after: str) -> list[Hunk]:
     return [hunk for _, hunk in sorted(found, key=lambda item: item[0])]
 
 
-def paragraphs(text: str, *, headings: bool = True) -> list[str]:
-    """The text's paragraphs, each on one line, in order; headings among them unless left out."""
+def paragraphs(text: str, *, headings: bool = True, quotes: bool = True) -> list[str]:
+    """The text's paragraphs, each on one line, in order; headings and quotes unless left out."""
     found: list[str] = []
     current: list[str] = []
     closing: str | None = None  # what ends the block being skipped: a fence, a comment
@@ -79,7 +79,8 @@ def paragraphs(text: str, *, headings: bool = True) -> list[str]:
 
     lines = text.splitlines()
     for raw in lines[_front_matter_end(lines) + 1 :]:
-        line = QUOTE.sub("", raw, count=1) if QUOTE.match(raw) else raw
+        quoted = QUOTE.match(raw) is not None
+        line = QUOTE.sub("", raw, count=1) if quoted else raw
         stripped = line.strip()
         if closing is not None:
             if _closes(closing, stripped):
@@ -87,6 +88,9 @@ def paragraphs(text: str, *, headings: bool = True) -> list[str]:
             continue
         if table:
             table = bool(stripped)
+            continue
+        if quoted and not quotes:
+            close()
             continue
         if stripped.startswith("<!--"):
             close()

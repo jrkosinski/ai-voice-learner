@@ -104,11 +104,15 @@ class Answer:
 
 
 def broken_rules(voice: Voice, before: str, after: str) -> list[Finding]:
-    """What `check` finds in the after that it didn't in the before, in the after's order."""
-    kept = Counter((finding.rule, finding.found.casefold()) for finding in check(voice, before))
+    """What `check` finds in the after that it didn't in the before, in the after's order.
+
+    A find is known by the banned entry that found it: another form of the same word, or another
+    match of the same pattern, is the same find.
+    """
+    kept = Counter((finding.rule, finding.entry) for finding in check(voice, before))
     broken: list[Finding] = []
     for finding in check(voice, after):
-        key = (finding.rule, finding.found.casefold())
+        key = (finding.rule, finding.entry)
         if kept[key]:
             kept[key] -= 1
         else:

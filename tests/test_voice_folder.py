@@ -11,6 +11,7 @@ from voice_learner.adapters.pair_file import JsonlPairLog
 from voice_learner.adapters.question_file import JsonlQuestionLog
 from voice_learner.adapters.voice_folder import VoiceFolder
 from voice_learner.core.documents import RuleData, VoiceFormatError, parse_rules
+from voice_learner.core.evidence import Sample
 from voice_learner.core.pairs import Channel, Pair
 from voice_learner.core.questions import Question
 from voice_learner.core.voice import Settings, parse_settings
@@ -153,6 +154,38 @@ def test_the_pairs_are_the_folders_pairs_jsonl(tmp_path: Path) -> None:
     )
     store.pairs.append([pair])
     assert JsonlPairLog(folder / "pairs.jsonl").read() == [pair]
+
+
+def test_samples_are_the_markdown_and_text_files_in_the_samples_folder(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    assert VoiceFolder(folder).samples() == []
+    samples = folder / "samples"
+    samples.mkdir()
+    (samples / "b.md").write_text("Second.\n", encoding="utf-8")
+    (samples / "a.txt").write_text("First.\n", encoding="utf-8")
+    (samples / "C.MARKDOWN").write_bytes(b"\xef\xbb\xbfThird.\n")
+    (samples / "D.TXT").write_text("Fourth.\n", encoding="utf-8")
+    (samples / ".hidden.md").write_text("Hidden.\n", encoding="utf-8")
+    (samples / "image.png").write_bytes(b"\x89PNG")
+    (samples / "folder.md").mkdir()
+    assert VoiceFolder(folder).samples() == [
+        Sample("C.MARKDOWN", "Third.\n"),
+        Sample("D.TXT", "Fourth.\n"),
+        Sample("a.txt", "First.\n"),
+        Sample("b.md", "Second.\n"),
+    ]
+
+
+def test_a_sample_that_isnt_utf8_or_a_samples_file_is_refused_by_name(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    (folder / "samples").write_text("not a folder", encoding="utf-8")
+    with pytest.raises(VoiceFormatError, match="samples"):
+        VoiceFolder(folder).samples()
+    (folder / "samples").unlink()
+    (folder / "samples").mkdir()
+    (folder / "samples" / "old.md").write_bytes(b"Caf\xe9\n")
+    with pytest.raises(VoiceFormatError, match=r"samples/old\.md.*UTF-8"):
+        VoiceFolder(folder).samples()
 
 
 def test_the_questions_are_the_folders_questions_jsonl(tmp_path: Path) -> None:

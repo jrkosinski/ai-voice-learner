@@ -18,7 +18,7 @@ The model takes the reason as one of four:
 
 An answer to a question is read the same way, with the question it answers, and without "unclear":
 it was the answer. An answer to a question about a rule an edit broke has a fifth choice, against:
-the rule is wrong, or wrong here, and it counts once more against the rule.
+the rule is wrong, or wrong here. Either way the edit, let in, counts against the rule.
 
 A rule is named by its title, without its number and in any case. One the voice has already gains
 any word the reason bans that it didn't. The model sees the reason, the edits (`EDITS_SHOWN` of them
@@ -102,7 +102,7 @@ class Reading(StrEnum):
 class Read:
     """A reason as taken, and what it asks for.
 
-    `by_model` says the model read it. `rule` names the rule it states, or counts against. `rules`
+    `by_model` says the model read it. `rule` names the rule it states, or goes against. `rules`
     are the voice's rules changed by it, to be saved, or None when they stay as they are; `added`
     says they hold a new rule. `question` is what an unclear reason asks the person. `usage` is
     what the reading used.
@@ -238,14 +238,8 @@ def _taken(
 
 
 def _against(voice: Voice, broken: str, usage: Usage) -> Read:
-    """An answer against the rule asked about: one more pair against it, if it's still there."""
-    title = _section(voice, broken)
-    if title is None:
-        return Read(Reading.AGAINST, by_model=True, usage=usage)
-    data = voice.rules.section(title).data
-    evidence = replace(data.evidence, against=data.evidence.against + 1)
-    rules = voice.rules.with_data(title, replace(data, evidence=evidence))
-    return Read(Reading.AGAINST, by_model=True, rule=title, rules=rules, usage=usage)
+    """An answer against the rule asked about, named if it's still there."""
+    return Read(Reading.AGAINST, by_model=True, rule=_section(voice, broken), usage=usage)
 
 
 def _restated(voice: Voice, title: str, banned: tuple[Banned, ...], usage: Usage) -> Read:

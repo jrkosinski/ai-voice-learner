@@ -54,6 +54,8 @@ class Finding:
     found: str
     reason: str
     alternatives: tuple[str, ...] = ()
+    # Which of the rule's banned entries found it, by its place among them.
+    entry: int = 0
 
 
 def check(voice: Voice, text: str) -> list[Finding]:
@@ -63,7 +65,7 @@ def check(voice: Voice, text: str) -> list[Finding]:
         skipped[start:end] = b"\x01" * (end - start)
     found: list[tuple[int, Finding]] = []
     for section in voice.rules.sections:
-        for entry in section.data.banned:
+        for index, entry in enumerate(section.data.banned):
             if entry.words:
                 search, describe = _words(entry.words)
             elif entry.pattern is not None:
@@ -79,7 +81,7 @@ def check(voice: Voice, text: str) -> list[Finding]:
                     continue
                 line = text.count("\n", 0, start) + 1
                 finding = Finding(
-                    section.title, line, match.group(0), describe(match), entry.alternatives
+                    section.title, line, match.group(0), describe(match), entry.alternatives, index
                 )
                 found.append((start, finding))
                 position = end

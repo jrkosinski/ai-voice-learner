@@ -1,4 +1,4 @@
-"""A voice on disk: one folder holding its settings, documents, pairs and questions."""
+"""A voice on disk: one folder holding its settings, documents, pairs, questions and samples."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from voice_learner.core.documents import (
     parse_essence,
     parse_rules,
 )
+from voice_learner.core.evidence import Sample
 from voice_learner.core.voice import Voice, parse_settings
 
 SETTINGS = "voice.toml"
@@ -26,6 +27,8 @@ ESSENCE = "Essence.md"
 EXAMPLES = "EditPatterns.md"
 PAIRS = "pairs.jsonl"
 QUESTIONS = "questions.jsonl"
+SAMPLES = "samples"
+SAMPLE_SUFFIXES = (".md", ".markdown", ".txt")
 
 
 class VoiceFolder:
@@ -67,6 +70,28 @@ class VoiceFolder:
             essence=self._read(ESSENCE, parse_essence),
             examples=self._text(EXAMPLES),
         )
+
+    def samples(self) -> list[Sample]:
+        """The Markdown and text files in `samples/`, in order of name; hidden files left out.
+
+        A suffix is matched in any case, and a byte order mark at the start of a file is dropped.
+        """
+        folder = self.path / SAMPLES
+        if not folder.exists():
+            return []
+        if not folder.is_dir():
+            raise VoiceFormatError(f"{SAMPLES}: not a folder")
+        found = sorted(
+            path
+            for path in folder.iterdir()
+            if path.suffix.lower() in SAMPLE_SUFFIXES
+            and not path.name.startswith(".")
+            and path.is_file()
+        )
+        return [
+            Sample(path.name, self._text(f"{SAMPLES}/{path.name}").removeprefix("\ufeff"))
+            for path in found
+        ]
 
     def save_rules(self, rules: Document[RuleData]) -> Document[RuleData]:
         """Write `WritingStyle.md`, and return the rules as saved for the next change."""

@@ -43,6 +43,9 @@ its GitHub release notes.
 - Questions: an unclear reason, or an edit with no reason that breaks a rule, files a question in
   `questions.jsonl`, and its pairs wait for the answer; `answer_question` takes it, and `learnable`
   gives the pairs the learner learns from
+- Evidence: each rule code can check counts the edits for it and against it, and the paragraphs of
+  the person's own writing that break it, from their additions and a `samples/` folder. Counted
+  again after every learn and answer, or with `recount`
 
 ## [0.0.1] - 2026-12-05
 

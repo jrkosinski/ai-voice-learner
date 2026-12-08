@@ -154,5 +154,6 @@ def test_an_edit_breaks_a_rule_where_the_after_has_what_the_before_didnt() -> No
     ]
     assert broken_rules(voice, "We leverage it.", "We really leverage it.") == []
     twice = broken_rules(voice, "It leverages.", "Leverage it, leverage it.")
-    assert [finding.found for finding in twice] == ["Leverage", "leverage"]
+    assert [finding.found for finding in twice] == ["leverage"]
+    assert broken_rules(voice, "It leverages.", "Leverage it.") == []
     assert broken_rules(voice, "We leverage it.", "We use it.") == []
