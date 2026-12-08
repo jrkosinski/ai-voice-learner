@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Protocol
 
 from voice_learner.core.documents import ClaimData, Document, RuleData
+from voice_learner.core.evidence import Sample
 from voice_learner.core.voice import Voice
 from voice_learner.ports.pairs import PairLog
 from voice_learner.ports.questions import QuestionLog
@@ -25,6 +26,10 @@ class VoiceStore(Protocol):
 
     def load(self) -> Voice:
         """Read the voice: settings, rules, essence and illustrative pairs."""
+        ...
+
+    def samples(self) -> list[Sample]:
+        """The person's own writing, each sample with its name, in a fixed order."""
         ...
 
     def save_rules(self, rules: Document[RuleData]) -> Document[RuleData]:

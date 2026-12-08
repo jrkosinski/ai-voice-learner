@@ -12,13 +12,21 @@ from fakes import FakeModel, FakeVoiceStore, FakeWorkspace, MemoryLog
 from voice_learner.adapters.voice_folder import VoiceFolder
 from voice_learner.adapters.workspace_folder import FolderWorkspace
 from voice_learner.core.baselines import Baseline, Kind
-from voice_learner.core.documents import VoiceFormatError, parse_essence, parse_rules
+from voice_learner.core.documents import (
+    Banned,
+    Evidence,
+    VoiceFormatError,
+    parse_essence,
+    parse_rules,
+)
+from voice_learner.core.evidence import Sample
 from voice_learner.core.learning import (
     LearningError,
     answer_question,
     learn_from_file,
     learn_from_texts,
     learnable,
+    recount,
 )
 from voice_learner.core.pairs import Channel, Pair, PairFormatError, Reason
 from voice_learner.core.questions import Answer, Question
@@ -305,7 +313,7 @@ def test_a_stated_rule_is_added_to_the_voice_and_its_pairs_are_learned_from() ->
     assert held(store) == []
 
 
-def test_a_rule_the_voice_has_already_leaves_the_rules_alone() -> None:
+def test_a_rule_the_voice_has_already_isnt_added_again() -> None:
     store = FakeVoiceStore(voice=voice_with(BANNED))
     learned = learn_from_texts(
         "It is genuinely done.\n",
@@ -315,7 +323,9 @@ def test_a_rule_the_voice_has_already_leaves_the_rules_alone() -> None:
         reason=Reason(text="never genuinely"),
         model=reply(reading="rule", title="Banned Words", rule="No genuinely."),
     )
-    assert (learned.rule, learned.rule_added, store.saved) == ("Banned Words", False, [])
+    assert (learned.rule, learned.rule_added) == ("Banned Words", False)
+    assert [section.title for section in store.voice.rules.sections] == ["Banned Words"]
+    assert store.voice.rules.section("Banned Words").data.banned == (Banned(words=("genuinely",)),)
 
 
 def test_an_unclear_reason_asks_and_holds_its_pairs_back_until_answered() -> None:
@@ -715,6 +725,116 @@ def test_records_that_cant_be_read_stop_an_answer(log: str) -> None:
         answer_question(
             question.id, Reason(text="x"), store=store, now=LATER, model=reply(reading="note")
         )
+
+
+# Evidence.
+
+
+def evidence(store: FakeVoiceStore) -> Evidence:
+    return store.voice.rules.section("Banned Words").data.evidence
+
+
+def test_a_learn_counts_the_evidence_again_and_saves_it() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    learned = learn_from_texts("It is genuinely done.\n", "It is done.\n", store=store, now=WHEN)
+    assert learned.uncounted is None
+    assert evidence(store) == Evidence(supporting=1)
+    learn_from_texts("We ship it.\n", "We ship it soon.\n", store=store, now=WHEN)
+    assert evidence(store) == Evidence(supporting=1)
+
+
+def test_a_one_off_isnt_counted() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    learn_from_texts(
+        "It is genuinely done.\n",
+        "It is done.\n",
+        store=store,
+        now=WHEN,
+        reason=Reason(tags=frozenset({"this-once"})),
+    )
+    assert evidence(store) == Evidence()
+
+
+def test_an_edit_waiting_on_its_question_counts_against_only_if_the_answer_says_so() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    question = asked(store)
+    assert evidence(store) == Evidence()
+    answered = answer_question(
+        question.id, Reason(tags=frozenset({"tone"})), store=store, now=LATER
+    )
+    assert answered.uncounted is None
+    assert evidence(store) == Evidence()
+
+
+def test_the_persons_samples_are_counted_as_their_own_writing() -> None:
+    store = FakeVoiceStore(
+        voice=voice_with(BANNED), writing=[Sample("a.md", "It genuinely works.\n\nIt works.\n")]
+    )
+    learn_from_texts("We ship it.\n", "We ship it soon.\n", store=store, now=WHEN)
+    assert evidence(store) == Evidence(own=1)
+
+
+def test_evidence_that_cant_be_saved_leaves_the_learn_done_and_says_why() -> None:
+    store = FakeVoiceStore(
+        voice=voice_with(BANNED), fail_save=PermissionError(13, "Permission denied", "w")
+    )
+    workspace = drafted(DRAFT.replace("will genuinely ship", "ships"))
+    learned = learn_from_file("a.md", workspace=workspace, store=store, now=LATER)
+    assert learned.uncounted is not None
+    assert "Permission denied" in learned.uncounted
+    assert len(store.pairs.items) == 1
+    assert workspace.baselines["a.md"].learned_at == LATER
+
+
+def test_recount_counts_and_saves_on_demand_and_says_what_failed() -> None:
+    store = FakeVoiceStore(
+        voice=voice_with(BANNED), writing=[Sample("a.md", "It genuinely works.\n")]
+    )
+    assert recount(store).counts == {"Banned Words": Evidence(own=1)}
+    assert evidence(store) == Evidence(own=1)
+    with pytest.raises(LearningError, match="never closed"):
+        recount(Unreadable())
+
+
+def test_an_answer_against_a_rule_about_an_added_paragraph_counts_against_it() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    learned = learn_from_texts(
+        "We ship.\n", "We ship.\n\nIt genuinely works.\n", store=store, now=WHEN
+    )
+    question = learned.questions[0]
+    model = reply(reading="against")
+    answer_question(question.id, Reason(text="it's fine"), store=store, now=LATER, model=model)
+    assert evidence(store) == Evidence(against=1)
+
+
+def test_an_answer_that_upholds_a_broken_rule_doesnt_count_against_it() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    question = asked(store)
+    model = reply(reading="rule", title="Banned Words", rule="No genuinely.")
+    answer_question(
+        question.id, Reason(text="the rule stands"), store=store, now=LATER, model=model
+    )
+    assert evidence(store) == Evidence()
+
+
+def test_samples_that_cant_be_read_leave_the_edits_counted() -> None:
+    class Unreadable(FakeVoiceStore):
+        def samples(self) -> list[Sample]:
+            """Fail as an unreadable samples folder would."""
+            raise PermissionError(13, "Permission denied", "voice/samples")
+
+    store = Unreadable(voice=voice_with(BANNED))
+    learned = learn_from_texts("It is genuinely done.\n", "It is done.\n", store=store, now=WHEN)
+    assert evidence(store) == Evidence(supporting=1)
+    assert learned.uncounted is not None
+    assert "voice/samples: Permission denied" in learned.uncounted
+
+
+def test_an_answered_question_about_pairs_not_in_the_record_is_left_aside() -> None:
+    stray = Question("Was it once?", ("f" * 16,), WHEN, rule="Banned Words")
+    answer = Answer(stray.id, Reason(text="no"), WHEN, Reading.AGAINST)
+    store = FakeVoiceStore(voice=voice_with(BANNED), questions=MemoryLog([stray, answer]))
+    assert recount(store).counts == {"Banned Words": Evidence()}
 
 
 def voice_with(rules: str) -> Voice:

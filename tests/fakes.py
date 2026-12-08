@@ -15,6 +15,7 @@ from voice_learner.core.documents import (
     parse_essence,
     parse_rules,
 )
+from voice_learner.core.evidence import Sample
 from voice_learner.core.pairs import Pair
 from voice_learner.core.questions import Answer, Question
 from voice_learner.core.voice import Settings, Voice
@@ -140,7 +141,7 @@ def voice_of(rules: str = "", *, settings: Settings | None = None) -> Voice:
 
 @dataclass
 class FakeVoiceStore:
-    """A `VoiceStore` in memory: the voice, its pairs and questions, and the rules it saved.
+    """A `VoiceStore` in memory: the voice, its pairs, questions and samples, and the rules saved.
 
     Saving refuses rules that weren't read from the voice as it stands, as a folder refuses a file
     changed since it was read; `fail_save` makes it fail as a read-only one would.
@@ -151,10 +152,15 @@ class FakeVoiceStore:
     questions: MemoryLog[Question | Answer] = field(default_factory=MemoryLog)
     saved: list[str] = field(default_factory=list)
     fail_save: Exception | None = None
+    writing: list[Sample] = field(default_factory=list)
 
     def load(self) -> Voice:
         """The voice as it stands."""
         return self.voice
+
+    def samples(self) -> list[Sample]:
+        """The person's own writing."""
+        return list(self.writing)
 
     def save_rules(self, rules: Document[RuleData]) -> Document[RuleData]:
         """Keep the rules, refusing ones read from rules since changed."""

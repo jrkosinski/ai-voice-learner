@@ -264,18 +264,17 @@ def test_rules_ending_in_open_code_are_named_as_the_trouble() -> None:
         read(Reason(text="always"), FakeModel(answers=[reply]), rules="## 1. A\n\n```\nopen\n")
 
 
-def test_an_answer_about_a_broken_rule_can_count_against_it() -> None:
+def test_an_answer_about_a_broken_rule_can_say_its_against_it() -> None:
     model = FakeModel(answers=[answer(reading="against")])
     taken = read(
         Reason(text="genuinely is fine"),
         model,
         asked="Was that this once, or is the rule wrong?",
-        broken="Fewer Words",
+        broken="fewer words",
     )
-    assert (taken.reading, taken.rule) == (Reading.AGAINST, "Fewer Words")  # type: ignore[attr-defined]
-    assert taken.rules.section("Fewer Words").data.evidence.against == 1  # type: ignore[attr-defined]
+    assert (taken.reading, taken.rule, taken.rules) == (Reading.AGAINST, "Fewer Words", None)  # type: ignore[attr-defined]
     assert '"against"' in model.calls[0][1]
-    assert '"Fewer Words"' in model.calls[0][1]
+    assert '"fewer words"' in model.calls[0][1]
 
 
 def test_an_answer_against_a_rule_since_gone_changes_nothing() -> None:

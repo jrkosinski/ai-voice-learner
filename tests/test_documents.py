@@ -149,6 +149,7 @@ def test_a_missing_rule_is_a_key_error() -> None:
         ("## A\n\n```voice\nevidence = { for = -1 }\n```\n", "evidence"),
         ("## A\n\n```voice\nevidence = { for = true }\n```\n", "evidence"),
         ("## A\n\n```voice\nevidence = { maybe = 2 }\n```\n", "maybe"),
+        ("## A\n\n```voice\nevidence = { own = -2 }\n```\n", "evidence"),
         ("## A\n\n```voice\nbanned = 3\n```\n", "banned"),
         ("## A\n\n```voice\nevidence = 3\n```\n", "evidence"),
         ('## A\n\n```voice\n[[banned]]\nword = "\\ud800"\n```\n', "TOML"),
@@ -175,6 +176,7 @@ def test_a_missing_rule_is_a_key_error() -> None:
         "negative evidence",
         "evidence that's a boolean",
         "an unknown key in the evidence",
+        "a negative count of own writing",
         "banned entries that aren't tables",
         "evidence that isn't a table",
         "a lone surrogate",
@@ -574,3 +576,12 @@ def test_a_new_section_that_wouldnt_read_back_as_itself_is_refused(title: str, b
 def test_rules_ending_inside_open_code_take_no_new_section() -> None:
     with pytest.raises(ValueError, match="section"):
         parse_rules("## A\n\n```\ncode never closed\n").with_section("B", "Text.", RuleData())
+
+
+def test_own_writing_is_counted_beside_for_and_against_and_written_only_when_there() -> None:
+    text = "## A\n\n```voice\nevidence = { for = 2, against = 1, own = 3 }\n```\n"
+    assert parse_rules(text).section("A").data.evidence == Evidence(2, 1, 3)
+    none = parse_rules("## A\n\nText.\n").with_data("A", RuleData(evidence=Evidence(2, 1)))
+    assert "evidence = { for = 2, against = 1 }\n" in none.render()
+    own = parse_rules("## A\n\nText.\n").with_data("A", RuleData(evidence=Evidence(own=4)))
+    assert "evidence = { for = 0, against = 0, own = 4 }\n" in own.render()

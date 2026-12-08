@@ -19,14 +19,19 @@ edit whose after breaks a rule its before kept files a question too.
 
 The rules are saved first, the questions next, and the pairs last: pairs are never in the record
 without the questions they wait on. A reason that can't be read, or a rule or a question that
-can't be saved, records nothing, and the learn can be tried again. The voice is read only when a
-reason's words are read or the edits are checked against its rules. A voice that can't be read
-stops a learn whose reason needs it; otherwise the pairs are recorded unchecked, and the learn
-says why.
+can't be saved, records nothing, and the learn can be tried again. Until the pairs are recorded,
+the voice is read only when a reason's words are read or the edits are checked against its rules.
+A voice that can't be read stops a learn whose reason needs it; otherwise the pairs are recorded
+unchecked, and the learn says why. Counting the evidence afterwards reads it again.
 
 `answer_question` takes the person's answer to a question as a reason, read the same way, and
 `learnable` gives the pairs the learner learns from: every pair but the one-offs and those waiting
-on an answer. An answer that says a broken rule is wrong counts against the rule.
+on an answer.
+
+After a learn that records pairs, and after an answer, the evidence for each rule code can check is
+counted again from those pairs and the person's samples (`voice_learner.core.evidence`) and saved
+with the rules when it changed. Counting that fails leaves the learn done, and says why; the next
+learn counts again. `recount` does the same on its own.
 """
 
 from __future__ import annotations
@@ -36,7 +41,8 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from voice_learner.core.baselines import BaselineFormatError
-from voice_learner.core.documents import VoiceFormatError
+from voice_learner.core.documents import Evidence, VoiceFormatError
+from voice_learner.core.evidence import count, with_counts
 from voice_learner.core.hunks import hunks
 from voice_learner.core.pairs import Channel, Context, Pair, Reason
 from voice_learner.core.questions import Answer, Question, broken_rules
@@ -81,8 +87,8 @@ class Learned:
     The pairs it found, and how many of them the record didn't hold already. `read_as` is how the
     reason was taken, None with no reason. `rule` names a rule the reason stated, and `rule_added`
     says whether it was new to the voice. `questions` are the ones the pairs wait on. `unchecked`
-    says why the edits weren't checked against the rules, when they couldn't be. `usage` is what
-    reading the reason used.
+    says why the edits weren't checked against the rules, when they couldn't be, and `uncounted`
+    why the evidence wasn't counted again. `usage` is what reading the reason used.
     """
 
     pairs: tuple[Pair, ...]
@@ -92,16 +98,21 @@ class Learned:
     rule_added: bool = False
     questions: tuple[Question, ...] = ()
     unchecked: str | None = None
+    uncounted: str | None = None
     usage: Usage = field(default_factory=Usage)
 
 
 @dataclass(frozen=True, slots=True)
 class Answered:
-    """An answer as kept, the rule it stated or counted against, if one, and what reading used."""
+    """An answer as kept, the rule it stated or went against, if one, and what reading used.
+
+    `uncounted` says why the evidence wasn't counted again after it, when it couldn't be.
+    """
 
     answer: Answer
     rule: str | None = None
     rule_added: bool = False
+    uncounted: str | None = None
     usage: Usage = field(default_factory=Usage)
 
 
@@ -190,7 +201,77 @@ def answer_question(
         saved = f"the rule {read.rule!r} is saved; " if read.rules is not None else ""
         message = f"{saved}the answer can't be kept: {error.strerror}"
         raise LearningError(message, usage=read.usage) from error
-    return Answered(answer, read.rule, read.added, read.usage)
+    return Answered(answer, read.rule, read.added, _counted(store), read.usage)
+
+
+@dataclass(frozen=True, slots=True)
+class Counted:
+    """The evidence as counted, and why the samples were left out, when they had to be."""
+
+    counts: dict[str, Evidence]
+    skipped: str | None = None
+
+
+def recount(store: VoiceStore) -> Counted:
+    """Count the evidence for each rule code can check, and save it with the rules if it changed.
+
+    Samples that can't be read are left out, and the edits counted without them.
+    """
+    try:
+        voice = store.load()
+        entries = store.questions.read()
+        recorded = store.pairs.read()
+    except (ValueError, OSError) as error:
+        raise LearningError(f"the evidence can't be counted: {_cause(error)}") from error
+    skipped = None
+    try:
+        samples = store.samples()
+    except (ValueError, OSError) as error:
+        samples = []
+        skipped = f"the samples can't be read, and only the edits are counted: {_cause(error)}"
+    pairs = learnable(recorded, entries)
+    counts = count(voice, pairs, samples, decided=_decided(recorded, entries))
+    rules = with_counts(voice.rules, counts)
+    if rules is not voice.rules:
+        try:
+            store.save_rules(rules)
+        except (ValueError, OSError) as error:
+            raise LearningError(f"the evidence can't be saved: {_cause(error)}") from error
+    return Counted(counts, skipped)
+
+
+def _decided(
+    recorded: list[Pair], entries: list[Question | Answer]
+) -> dict[tuple[str, str, str], bool]:
+    """What each answered question about a broken rule said: whether it went against the rule."""
+    pairs = {pair.id: pair for pair in recorded}
+    answers: dict[str, Answer] = {}
+    for entry in entries:
+        if isinstance(entry, Answer):
+            answers.setdefault(entry.question, entry)
+    decided: dict[tuple[str, str, str], bool] = {}
+    for entry in entries:
+        if isinstance(entry, Question) and entry.rule is not None and entry.id in answers:
+            against = answers[entry.id].read_as == Reading.AGAINST
+            for key in entry.pairs:
+                if key in pairs:
+                    decided[(pairs[key].before, pairs[key].after, entry.rule)] = against
+    return decided
+
+
+def _counted(store: VoiceStore) -> str | None:
+    """Count the evidence again: why not, or why the samples were left out, when either happened."""
+    try:
+        return recount(store).skipped
+    except LearningError as error:
+        return str(error)
+
+
+def _cause(error: ValueError | OSError) -> str:
+    """What went wrong, naming the file when it was a file."""
+    if isinstance(error, OSError) and error.strerror:
+        return f"{error.filename}: {error.strerror}" if error.filename else error.strerror
+    return str(error)
 
 
 def learnable(pairs: Iterable[Pair], entries: Iterable[Question | Answer]) -> list[Pair]:
@@ -280,6 +361,7 @@ def _record(
         rule_added=read is not None and read.added,
         questions=tuple(questions),
         unchecked=unchecked,
+        uncounted=_counted(store),
         usage=usage,
     )
 

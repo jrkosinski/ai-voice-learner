@@ -109,14 +109,19 @@ def _check_pattern(pattern: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Evidence:
-    """How many pairs bore a rule out, and how many went against it."""
+    """How many pairs bore a rule out, how many went against it, and how often own writing broke it.
+
+    `own` counts the paragraphs of the person's own writing that break the rule: what they added to
+    drafts, and their samples.
+    """
 
     supporting: int = 0
     against: int = 0
+    own: int = 0
 
     def __post_init__(self) -> None:
         """Refuse a count that isn't a whole number, zero or more."""
-        for count in (self.supporting, self.against):
+        for count in (self.supporting, self.against, self.own):
             if type(count) is not int or count < 0:
                 raise ValueError("evidence counts must be whole numbers, zero or more")
 
@@ -436,8 +441,10 @@ def _read_rule(table: dict[str, Any], title: str) -> RuleData:
             raw = table["evidence"]
             if not isinstance(raw, dict):
                 raise VoiceFormatError(f"{title!r}: evidence must be a table")
-            _only(raw, {"for", "against"}, title, " in the evidence")
-            evidence = Evidence(supporting=raw.get("for", 0), against=raw.get("against", 0))
+            _only(raw, {"for", "against", "own"}, title, " in the evidence")
+            evidence = Evidence(
+                supporting=raw.get("for", 0), against=raw.get("against", 0), own=raw.get("own", 0)
+            )
     except VoiceFormatError:
         raise
     except ValueError as error:
@@ -505,8 +512,10 @@ def _write_rule(data: RuleData, nl: str) -> str:
     if data.pinned:
         lines.append("pinned = true")
     if data.evidence != Evidence():
+        own = f", own = {data.evidence.own}" if data.evidence.own else ""
         lines.append(
-            f"evidence = {{ for = {data.evidence.supporting}, against = {data.evidence.against} }}"
+            f"evidence = {{ for = {data.evidence.supporting}, "
+            f"against = {data.evidence.against}{own} }}"
         )
     for entry in data.banned:
         if lines:

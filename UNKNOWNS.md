@@ -2,6 +2,18 @@
 
 What's open, newest first, dated.
 
+## 2026-12-08
+
+- **Only rules code can check have counts.** Most rules are prose, and loose patterns need the
+  model; their counts stay as they are until the model judges which pairs touch them
+- **A count isn't a verdict yet.** Nothing narrows or retires a rule that keeps losing, or flags one
+  the person's own writing breaks; consolidation will, and its thresholds are unset
+- **Own writing may not be unassisted.** A paragraph added to a draft is counted as the person's own,
+  though the draft around it may have shaped it. A quote added to a draft loses its marks in the
+  pair, and counts too
+- **Counting reads the whole record each learn.** Fine at thousands of pairs; a record far larger
+  would want the counts kept as it grows
+
 ## 2026-12-07
 
 - **How well the model reads a reason is untried at scale.** Five reasons were read live, and four

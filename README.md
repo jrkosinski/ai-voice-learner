@@ -14,7 +14,8 @@ record of one correction that everything else learns from; the voice folder the 
 writes; the model; drafting and rewriting in a voice, as a library; the checks and the cut pass;
 PRELUDE's benchmark, run against the rewrite; and learning's first steps, a person's edits recorded
 as pairs and their reasons read: one-offs set aside, stated rules added, and questions asked where
-an edit is unclear. The rest of the learner comes in pull requests from here.
+an edit is unclear; and the evidence for and against each rule code can check. The rest of the
+learner comes in pull requests from here.
 
 ## Pairs
 
@@ -51,6 +52,8 @@ A voice is a folder of files a person can read and edit:
 - `EditPatterns.md`: a few before and after pairs that show how the rules sound
 - `pairs.jsonl`: every pair (layer 1)
 - `questions.jsonl`: the questions the learner asked about edits, and their answers
+- `samples/`: the person's own writing, Markdown (`.md`, `.markdown`) or text (`.txt`) files, if
+  they supply any
 - `voice.toml`: settings
 
 Every file is optional. The Markdown files are the source of truth, and the system writes into them
@@ -215,6 +218,23 @@ again. Edits with no reason are recorded even when the voice can't be read, unch
 rules. With no model, or with `read_reasons = false` under `[learning]` in the voice's
 `voice.toml`, the words go with the pairs unread and tags alone are acted on.
 `docs/decisions/0017` says why.
+
+## Evidence
+
+Each rule code can check (a banned word, phrase or pattern) shows how far the record bears it out,
+in its `voice` block: `evidence = { for = 3, against = 1, own = 2 }`. The pairs the learner learns
+from are checked on both sides. An edit that takes out what the rule bans counts for it, and one
+that puts it in counts against it; another form of the same word is the same find. A paragraph the
+person added is their own writing, and so is each paragraph of the samples in the voice's
+`samples/` folder, quotes left out: each one that breaks the rule counts in `own`, a sign the rule is
+wrong or too broad. A paragraph cut, and text left alone, count for nothing. An edit asked about
+because it broke a rule counts against the rule only if the answer said the rule was wrong. One edit
+counts once, however often it's recorded.
+
+The counts are taken again from the whole record after every learn and every answer, and saved when
+they change; `recount` does it on its own. Samples that can't be read are left out, and the edits
+counted without them. A rule code can't check keeps the counts it has.
+`docs/decisions/0018` says why.
 
 ## Checks and the Cut Pass
 
