@@ -49,6 +49,9 @@ its GitHub release notes.
 - Word swaps and cuts: counted across the record by code, once a learn, facts left out. A phrase
   taken out often enough is reported as a candidate to ban, with the person's replacements as its
   alternatives
+- Graduation: `consolidate` checks each candidate with the replay gate and writes the ones it lets
+  through into the rules, recording every graduation, veto and removal in `graduations.jsonl`. Manual
+  or automatic after every learn, and the gate's size, set in `voice.toml`
 
 ## [0.0.1] - 2026-12-05
 

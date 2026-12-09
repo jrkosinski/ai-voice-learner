@@ -3,6 +3,7 @@
 import json
 import os
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -20,9 +21,11 @@ from voice_learner.core.documents import (
     parse_rules,
 )
 from voice_learner.core.evidence import Sample
+from voice_learner.core.graduation import LEARNED, Graduation, Outcome
 from voice_learner.core.learning import (
     LearningError,
     answer_question,
+    consolidate,
     learn_from_file,
     learn_from_texts,
     learnable,
@@ -790,10 +793,10 @@ def test_recount_counts_and_saves_on_demand_and_says_what_failed() -> None:
     store = FakeVoiceStore(
         voice=voice_with(BANNED), writing=[Sample("a.md", "It genuinely works.\n")]
     )
-    assert recount(store).counts == {"Banned Words": Evidence(own=1)}
+    assert recount(store, now=LATER).counts == {"Banned Words": Evidence(own=1)}
     assert evidence(store) == Evidence(own=1)
     with pytest.raises(LearningError, match="never closed"):
-        recount(Unreadable())
+        recount(Unreadable(), now=LATER)
 
 
 def test_an_answer_against_a_rule_about_an_added_paragraph_counts_against_it() -> None:
@@ -834,7 +837,7 @@ def test_an_answered_question_about_pairs_not_in_the_record_is_left_aside() -> N
     stray = Question("Was it once?", ("f" * 16,), WHEN, rule="Banned Words")
     answer = Answer(stray.id, Reason(text="no"), WHEN, Reading.AGAINST)
     store = FakeVoiceStore(voice=voice_with(BANNED), questions=MemoryLog([stray, answer]))
-    assert recount(store).counts == {"Banned Words": Evidence()}
+    assert recount(store, now=LATER).counts == {"Banned Words": Evidence()}
 
 
 # Word swaps.
@@ -848,7 +851,7 @@ def test_a_learn_reports_the_words_swapped_often_enough() -> None:
         assert learned.candidates == ()
     learned = learn_from_texts("We utilize c.\n", "We use c.\n", store=store, now=LATER)
     assert [(c.phrase, c.swapped_for) for c in learned.candidates] == [("utilize", (("use", 3),))]
-    assert recount(store).candidates == learned.candidates
+    assert recount(store, now=LATER).candidates == learned.candidates
 
 
 def test_a_one_off_swap_isnt_counted_and_the_threshold_is_the_voices() -> None:
@@ -891,6 +894,274 @@ def test_an_answer_reports_the_candidates() -> None:
     tone = Reason(tags=frozenset({"tone"}))
     answered = answer_question(learned.questions[0].id, tone, store=store, now=LATER)
     assert [candidate.phrase for candidate in answered.candidates] == ["utilize"]
+
+
+# Graduation.
+
+
+def habit(store: FakeVoiceStore, learns: int = 3, *, start: int = 0) -> None:
+    """Swap "utilize" for "use" in that many separate learns."""
+    for minutes in range(start, start + learns):
+        now = WHEN + timedelta(minutes=minutes)
+        learn_from_texts(f"We utilize {minutes}a.\n", f"We use {minutes}a.\n", store=store, now=now)
+
+
+def echo(fix: str = "use") -> FakeModel:
+    """A model that rewrites a text as it was, and fixes "utilize" into `fix`."""
+
+    def answer(_system: str, prompt: str) -> str:
+        text = prompt.split("<text>\n", 1)[1].split("\n</text>", 1)[0]
+        return text.replace("utilize", fix) if "found" in prompt else text
+
+    return FakeModel(answers=answer)
+
+
+def settled(**settings: object) -> FakeVoiceStore:
+    chosen = Settings(name="mine", **settings)  # type: ignore[arg-type]
+    return FakeVoiceStore(voice=Voice(chosen, parse_rules(BANNED), parse_essence(""), ""))
+
+
+def test_consolidate_graduates_a_candidate_the_gate_lets_through() -> None:
+    store = settled()
+    habit(store)
+    done = consolidate(store, now=LATER, model=echo())
+    (graduate,) = done.graduated
+    assert (graduate.outcome, graduate.phrase, graduate.rule) == (
+        Outcome.GRADUATED,
+        "utilize",
+        LEARNED,
+    )
+    assert graduate.distances == (0.0, 1.0)
+    assert store.voice.rules.section(LEARNED).data.banned == (
+        Banned(words=("utilize",), alternatives=("use",)),
+    )
+    assert store.graduations.items == [graduate]
+    assert recount(store, now=LATER).candidates == ()
+
+
+def test_consolidate_records_a_veto_and_writes_nothing() -> None:
+    store = settled()
+    habit(store)
+    for minutes in range(10, 14):
+        now = WHEN + timedelta(minutes=minutes)
+        learn_from_texts(
+            f"We utilize {minutes}b.\n", f"We utilize {minutes}b now.\n", store=store, now=now
+        )
+    done = consolidate(store, now=LATER, model=echo())
+    assert [graduate.outcome for graduate in done.vetoed] == [Outcome.VETOED]
+    assert [section.title for section in store.voice.rules.sections] == ["Banned Words"]
+    assert store.graduations.items == list(done.vetoed)
+
+
+def test_with_the_gate_off_a_candidate_graduates_with_no_model() -> None:
+    store = settled(replays=0)
+    habit(store)
+    done = consolidate(store, now=LATER)
+    assert [graduate.distances for graduate in done.graduated] == [None]
+
+
+def test_with_the_gate_on_and_no_model_nothing_graduates() -> None:
+    store = settled()
+    habit(store)
+    done = consolidate(store, now=LATER)
+    assert (done.graduated, done.skipped) == ((), (("utilize", "no model to run the replay gate"),))
+
+
+def test_a_model_that_fails_in_the_gate_skips_the_candidate_and_keeps_its_usage() -> None:
+    class Down:
+        def complete(self, **_kwargs: str) -> Completion:
+            raise ModelUnavailableError("overloaded", usage=Usage(input_tokens=4))
+
+    store = settled()
+    habit(store)
+    done = consolidate(store, now=LATER, model=Down())
+    assert done.graduated == ()
+    assert "overloaded" in done.skipped[0][1]
+    assert done.usage == Usage(input_tokens=4)
+
+
+def test_a_graduate_taken_out_comes_back_after_the_threshold_in_new_learns() -> None:
+    store = settled(replays=0)
+    habit(store)
+    consolidate(store, now=LATER)
+    store.voice = replace(store.voice, rules=parse_rules(BANNED))
+    assert recount(store, now=LATER).candidates == ()
+    assert [graduate.outcome for graduate in store.graduations.items] == [
+        Outcome.GRADUATED,
+        Outcome.REMOVED,
+    ]
+    habit(store, 2, start=10)
+    assert consolidate(store, now=LATER).graduated == ()
+    habit(store, 1, start=20)
+    assert [graduate.phrase for graduate in consolidate(store, now=LATER).graduated] == ["utilize"]
+
+
+def test_rules_that_cant_be_saved_record_no_graduation() -> None:
+    store = settled(replays=0)
+    habit(store)
+    store.fail_save = PermissionError(13, "Permission denied", "WritingStyle.md")
+    with pytest.raises(LearningError, match="Permission denied"):
+        consolidate(store, now=LATER)
+    assert store.graduations.items == []
+
+
+def test_a_record_that_cant_be_kept_says_the_rules_are_saved() -> None:
+    class Full(MemoryLog[Graduation]):
+        def append(self, _items: object) -> int:
+            """Fail as a full disk would."""
+            raise OSError(28, "No space left on device", "graduations.jsonl")
+
+    store = settled(replays=0)
+    habit(store)
+    store.graduations = Full()
+    with pytest.raises(LearningError, match=r"rules are saved.*No space left"):
+        consolidate(store, now=LATER)
+    assert LEARNED in [section.title for section in store.voice.rules.sections]
+
+
+def test_consolidate_needs_a_time_with_a_zone_and_a_voice_it_can_read() -> None:
+    with pytest.raises(LearningError, match="time zone"):
+        consolidate(FakeVoiceStore(), now=datetime(2026, 12, 9))
+    with pytest.raises(LearningError, match="never closed"):
+        consolidate(Unreadable(), now=LATER)
+
+
+def test_automatic_graduation_runs_after_a_learn_and_manual_doesnt() -> None:
+    manual = settled(replays=0)
+    habit(manual)
+    assert LEARNED not in [section.title for section in manual.voice.rules.sections]
+    automatic = settled(replays=0, graduation="automatic")
+    habit(automatic, 2)
+    learned = learn_from_texts("We utilize z.\n", "We use z.\n", store=automatic, now=LATER)
+    assert learned.consolidated is not None
+    assert [graduate.phrase for graduate in learned.consolidated.graduated] == ["utilize"]
+    assert LEARNED in [section.title for section in automatic.voice.rules.sections]
+
+
+def test_automatic_graduation_that_fails_leaves_the_learn_done_and_says_why() -> None:
+    store = settled(replays=0, graduation="automatic")
+    habit(store, 2)
+    store.fail_save = PermissionError(13, "Permission denied", "WritingStyle.md")
+    learned = learn_from_texts("We utilize z.\n", "We use z.\n", store=store, now=LATER)
+    assert learned.unconsolidated is not None
+    assert "Permission denied" in learned.unconsolidated
+    assert len(store.pairs.items) == 3
+
+
+def test_a_word_a_pattern_bans_takes_no_alternatives_and_is_skipped() -> None:
+    pattern = '## 1. Plain\n\n```voice\n[[banned]]\npattern = "utilize"\n```\n'
+    store = FakeVoiceStore(
+        voice=Voice(Settings(name="mine", replays=0), parse_rules(pattern), parse_essence(""), "")
+    )
+    habit(store)
+    done = consolidate(store, now=LATER)
+    assert done.graduated == ()
+    assert "pattern" in done.skipped[0][1]
+
+
+def test_a_removal_that_cant_be_recorded_stops_a_recount() -> None:
+    class Full(MemoryLog[Graduation]):
+        def append(self, _items: object) -> int:
+            """Fail as a full disk would."""
+            raise OSError(28, "No space left on device", "graduations.jsonl")
+
+    store = settled(replays=0)
+    habit(store)
+    consolidate(store, now=LATER)
+    store.voice = replace(store.voice, rules=parse_rules(BANNED))
+    store.graduations = Full(list(store.graduations.items))
+    with pytest.raises(LearningError, match="taken out can't be recorded"):
+        recount(store, now=LATER)
+
+
+def test_automatic_graduation_with_nothing_graduated_still_reports_the_candidates() -> None:
+    store = settled(graduation="automatic")
+    habit(store, 2)
+    learned = learn_from_texts("We utilize z.\n", "We use z.\n", store=store, now=LATER)
+    assert learned.consolidated is not None
+    assert learned.consolidated.skipped[0][0] == "utilize"
+    assert [candidate.phrase for candidate in learned.candidates] == ["utilize"]
+
+
+class Counted:
+    """A model that rewrites a text as it was, fixes "utilize" into "use", and bills each call."""
+
+    def complete(self, *, system: str, prompt: str) -> Completion:
+        """Answer the rewrite or the fix, at ten tokens out."""
+        text = prompt.split("<text>\n", 1)[1].split("\n</text>", 1)[0] + system[:0]
+        fixed = text.replace("utilize", "use") if "found" in prompt else text
+        return Completion(fixed, Usage(output_tokens=10), "m")
+
+
+def test_an_automatic_consolidations_usage_is_the_learns() -> None:
+    store = settled(graduation="automatic")
+    habit(store, 2)
+    learned = learn_from_texts(
+        "We utilize z.\n", "We use z.\n", store=store, now=LATER, model=Counted()
+    )
+    assert learned.consolidated is not None
+    assert learned.usage == learned.consolidated.usage == Usage(output_tokens=60)
+
+
+def test_an_automatic_consolidation_that_fails_keeps_its_usage_in_the_learn() -> None:
+    store = settled(graduation="automatic")
+    habit(store, 2)
+    store.fail_save = PermissionError(13, "Permission denied", "WritingStyle.md")
+    learned = learn_from_texts(
+        "We utilize z.\n", "We use z.\n", store=store, now=LATER, model=Counted()
+    )
+    assert learned.unconsolidated is not None
+    assert learned.usage == Usage(output_tokens=60)
+
+
+def test_a_removal_that_cant_be_recorded_leaves_the_counts_saved_and_the_candidates() -> None:
+    class Full(MemoryLog[Graduation]):
+        def append(self, _items: object) -> int:
+            """Fail as a full disk would."""
+            raise OSError(28, "No space left on device", "graduations.jsonl")
+
+    store = settled(replays=0)
+    habit(store)
+    consolidate(store, now=LATER)
+    store.voice = replace(store.voice, rules=parse_rules(BANNED))
+    store.graduations = Full(list(store.graduations.items))
+    habit(store, 3, start=10)
+    learned = learn_from_texts("It is genuinely done.\n", "It is done.\n", store=store, now=LATER)
+    assert learned.uncounted is not None
+    assert "No space left" in learned.uncounted
+    assert evidence(store) == Evidence(supporting=1)
+
+
+def test_removals_a_learn_notices_are_reported() -> None:
+    store = settled(replays=0)
+    habit(store)
+    consolidate(store, now=LATER)
+    store.voice = replace(store.voice, rules=parse_rules(BANNED))
+    learned = learn_from_texts("We ship.\n", "We ship it.\n", store=store, now=LATER)
+    assert [graduate.outcome for graduate in learned.removed] == [Outcome.REMOVED]
+
+
+def test_with_the_cut_pass_off_a_candidate_graduates_ungated() -> None:
+    store = settled(cut_pass=False)
+    habit(store)
+    done = consolidate(store, now=LATER)
+    assert [graduate.distances for graduate in done.graduated] == [None]
+
+
+def test_a_graduations_file_that_cant_be_read_leaves_the_counts_and_candidates() -> None:
+    class Unreadable(MemoryLog[Graduation]):
+        def read(self) -> list[Graduation]:
+            """Fail as a graduations.jsonl with an edited line would."""
+            raise ValueError("graduations.jsonl, line 2: id doesn't match")
+
+    store = settled()
+    store.graduations = Unreadable()
+    habit(store)
+    learned = learn_from_texts("It is genuinely done.\n", "It is done.\n", store=store, now=LATER)
+    assert evidence(store) == Evidence(supporting=1)
+    assert [candidate.phrase for candidate in learned.candidates] == ["utilize"]
+    assert learned.uncounted is not None
+    assert "line 2" in learned.uncounted
 
 
 def voice_with(rules: str) -> Voice:

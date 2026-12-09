@@ -1,0 +1,402 @@
+"""Graduation: a candidate checked by the replay gate, written into the rules, and remembered.
+
+A candidate (`voice_learner.core.swaps`) graduates into `WritingStyle.md` as a banned entry. A new
+word goes into one rule at the end, `LEARNED`, made the first time it's needed, with what the person
+wrote in its place as its alternatives. A word a rule bans already gains its new alternatives in its
+own entry; a pattern takes none from here.
+
+Before it graduates, the replay gate checks it. A sample of past edits whose before holds the word,
+the most recent first, is rewritten in the voice; a rewrite that holds the word is then fixed for
+it alone, as the cut pass would once the word is banned. Each rewrite and each fix is held against
+what the person wrote, in words changed (`distance`). A fix changes the word alone, and the two
+distances differ by what banning it does, whatever else the rewrite changed. The gate is a veto:
+the candidate is blocked only when the fixed rewrites sit further from the person's text, on
+average, by more than `VETO_MARGIN` words an edit. A gate that demanded proof would block good
+rules on a few edits.
+
+Every graduation and veto is kept in the voice's record of them, and so is a graduate the person
+has since taken out of the rules, when it's noticed. A word vetoed or taken out is held back until
+it's been taken out in as many more learns as the threshold: the person's removal is a veto that
+more evidence can overturn.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any
+
+from voice_learner.core.checks import Finding, check
+from voice_learner.core.documents import Banned, Document, RuleData
+from voice_learner.core.pairs import ID_LENGTH, Pair
+from voice_learner.core.swaps import Candidate, bare_words, holds
+from voice_learner.core.voice import Voice
+from voice_learner.core.writing import is_cut, rewrite_prompt, system_prompt, tagged
+from voice_learner.ports.model import Model, ModelError, Usage
+
+LEARNED = "Learned Word Choices"
+LEARNED_TEXT = (
+    "Words taken out of drafts again and again, learned from the edits: each is banned, with what "
+    "was written in its place."
+)
+# How many words an edit further from the person's text the fixed rewrites may sit, on average,
+# before the gate vetoes.
+VETO_MARGIN = 0.5
+FORMAT_VERSION = 1
+FIELDS = frozenset(
+    {"v", "id", "outcome", "phrase", "alternatives", "rule", "taken_out", "at", "distances"}
+)
+
+FIX = """\
+Below is a text, and what plain code found in it that the voice bans. Change only what was \
+found: put what the voice says instead, or cut it. Leave every other word as it is.
+
+{found}
+
+{text}
+
+Reply with the text alone: no preamble, no notes on it, no code fence around it."""
+
+
+class GraduationFormatError(ValueError):
+    """A line that can't be read as a graduation, and why."""
+
+
+class Outcome(StrEnum):
+    """What became of a candidate, or of a graduate."""
+
+    GRADUATED = "graduated"
+    VETOED = "vetoed"
+    REMOVED = "removed"
+
+
+@dataclass(frozen=True, slots=True)
+class Graduation:
+    """A candidate graduated or vetoed, or a graduate the person took out, and when.
+
+    `rule` is the rule it went into; `taken_out` how many learns had taken it out then; and
+    `distances` the gate's mean distances, with the rule and without, when the gate ran.
+    """
+
+    outcome: Outcome
+    phrase: str
+    alternatives: tuple[str, ...]
+    rule: str | None
+    taken_out: int
+    at: datetime
+    distances: tuple[float, float] | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse a record that couldn't be read back, and keep the time in UTC."""
+        if not isinstance(self.phrase, str) or not self.phrase.strip():
+            raise ValueError("a graduation needs its phrase")
+        if not all(isinstance(alternative, str) for alternative in self.alternatives):
+            raise ValueError("alternatives must be text")
+        if type(self.taken_out) is not int or self.taken_out < 0:
+            raise ValueError("taken_out must be a whole number, zero or more")
+        if not isinstance(self.at, datetime) or self.at.utcoffset() is None:
+            raise ValueError("at needs a time zone")
+        object.__setattr__(self, "at", self.at.astimezone(UTC))
+
+    @property
+    def id(self) -> str:
+        """The record's id: everything it says."""
+        canonical = json.dumps(_content(self), sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(canonical.encode()).hexdigest()[:ID_LENGTH]
+
+
+@dataclass(frozen=True, slots=True)
+class Gated:
+    """What the replay gate found: whether it vetoes, the mean distances, and the edits it used."""
+
+    vetoed: bool
+    with_rule: float
+    without: float
+    edits: int
+    usage: Usage = field(default_factory=Usage)
+
+    @property
+    def distances(self) -> tuple[float, float] | None:
+        """The mean distances with the rule and without, or None when nothing was replayed."""
+        return (self.with_rule, self.without) if self.edits else None
+
+
+def distance(first: str, second: str) -> int:
+    """How many words it takes to turn one text into the other, in any case, without punctuation."""
+    old, new = bare_words(first), bare_words(second)
+    row = list(range(len(new) + 1))
+    for i, word in enumerate(old, start=1):
+        previous, row[0] = row[0], i
+        for j, other in enumerate(new, start=1):
+            previous, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, previous + (word != other))
+    return row[-1]
+
+
+def with_graduated(voice: Voice, candidate: Candidate) -> tuple[Document[RuleData], str]:
+    """The voice's rules with the candidate in them, and the title of the rule it went into.
+
+    Refused, with a ValueError: a new word the rules ban already; a word banned by a pattern, which
+    takes no alternatives; and a phrase `check` wouldn't find as the person wrote it, punctuation
+    inside it.
+    """
+    rules = voice.rules
+    alternatives = tuple(alternative for alternative, _ in candidate.swapped_for)
+    if candidate.rule is not None:
+        data = rules.section(candidate.rule).data
+        for index, entry in enumerate(data.banned):
+            if any(_matches(word, candidate.phrase) for word in entry.words):
+                grown = replace(entry, alternatives=entry.alternatives + alternatives)
+                banned = (*data.banned[:index], grown, *data.banned[index + 1 :])
+                return rules.with_data(candidate.rule, replace(data, banned=banned)), candidate.rule
+        raise ValueError(
+            f"{candidate.phrase!r} is banned by a pattern, which takes no alternatives"
+        )
+    if _banned_by(rules, candidate.phrase) is not None:
+        raise ValueError(f"{candidate.phrase!r} is banned already")
+    entry = Banned(words=(candidate.phrase,), alternatives=alternatives)
+    if any(section.title == LEARNED for section in rules.sections):
+        data = rules.section(LEARNED).data
+        grown_rules = rules.with_data(LEARNED, replace(data, banned=(*data.banned, entry)))
+    else:
+        grown_rules = rules.with_section(LEARNED, LEARNED_TEXT, RuleData(banned=(entry,)))
+    written = candidate.written or candidate.phrase
+    words = tuple(candidate.phrase.split())
+    if not any(
+        bare_words(f.found) == words for f in check(replace(voice, rules=grown_rules), written)
+    ):
+        raise ValueError(
+            f"{written!r} wouldn't be found as written: its words have punctuation between"
+        )
+    return grown_rules, LEARNED
+
+
+def gate(
+    candidate: Candidate,
+    *,
+    voice: Voice,
+    rules: Document[RuleData],
+    pairs: Iterable[Pair],
+    model: Model,
+    replays: int,
+) -> Gated:
+    """Rewrite past edits with the candidate banned and without it; veto if it takes them away.
+
+    `rules` are the voice's rules with the candidate in them. A model that fails raises its error.
+    """
+    words = tuple(candidate.phrase.split())
+    sample: list[Pair] = []
+    seen: set[tuple[str, str]] = set()
+    for pair in sorted(pairs, key=lambda pair: pair.recorded_at, reverse=True):
+        key = (pair.before, pair.after)
+        if pair.before and pair.after and key not in seen and holds(bare_words(pair.before), words):
+            seen.add(key)
+            sample.append(pair)
+    sample = sample[:replays]
+    banning = replace(voice, rules=rules)
+    system = system_prompt(voice)
+    usage = Usage()
+    with_rule: list[int] = []
+    without: list[int] = []
+    try:
+        for pair in sample:
+            rewritten = model.complete(system=system, prompt=rewrite_prompt(pair.before))
+            usage += rewritten.usage
+            text = rewritten.text.strip()
+            fixed, usage = _fix(text, words, banning, model, system, usage)
+            plain = text
+            if candidate.rule is not None:
+                plain, usage = _fix(text, words, voice, model, system, usage)
+            with_rule.append(distance(fixed, pair.after))
+            without.append(distance(plain, pair.after))
+    except ModelError as error:
+        error.usage = usage + error.usage
+        raise
+    if not sample:
+        return Gated(vetoed=False, with_rule=0.0, without=0.0, edits=0, usage=usage)
+    mean_with, mean_without = _mean(with_rule), _mean(without)
+    vetoed = mean_with - mean_without > VETO_MARGIN
+    return Gated(vetoed, mean_with, mean_without, len(sample), usage)
+
+
+def _fix(
+    text: str, words: tuple[str, ...], voice: Voice, model: Model, system: str, usage: Usage
+) -> tuple[str, Usage]:
+    """The text fixed for the phrase as the voice bans it, as the cut pass would; and the usage.
+
+    A text without the phrase needs no fix, and a fix that isn't a cut of the text is thrown away,
+    as the cut pass throws it away.
+    """
+    found = [finding for finding in check(voice, text) if bare_words(finding.found) == words]
+    if not found:
+        return text, usage
+    prompt = FIX.format(found=_found(found), text=tagged("text", text))
+    completion = model.complete(system=system, prompt=prompt)
+    fixed = completion.text.strip()
+    return (fixed if is_cut(text, fixed) else text), usage + completion.usage
+
+
+def review(
+    candidates: Sequence[Candidate],
+    records: Sequence[Graduation],
+    rules: Document[RuleData],
+    *,
+    counts: Mapping[str, int],
+    threshold: int,
+    now: datetime,
+) -> tuple[list[Candidate], list[Graduation]]:
+    """The candidates not held back, and a record of each graduate the person has taken out.
+
+    A word's latest record decides. A graduate no longer in the rules was taken out: that's
+    recorded, with how many learns had taken the word out by then (`counts`, every phrase's). A
+    word vetoed or taken out is held back until it's been taken out in `threshold` more learns. A
+    graduate still in the rules holds back a candidate for it, unless the candidate brings new
+    alternatives to a rule.
+    """
+    latest: dict[str, Graduation] = {}
+    for graduate in records:
+        latest[graduate.phrase] = graduate
+    removed: list[Graduation] = []
+    for phrase, graduate in latest.items():
+        if graduate.outcome is Outcome.GRADUATED and not _present(rules, graduate):
+            taken_out = counts.get(phrase, graduate.taken_out)
+            gone = Graduation(
+                Outcome.REMOVED, phrase, graduate.alternatives, graduate.rule, taken_out, now
+            )
+            removed.append(gone)
+            latest[phrase] = gone
+    eligible = [
+        candidate
+        for candidate in candidates
+        if (held := latest.get(candidate.phrase)) is None
+        or (held.outcome is Outcome.GRADUATED and candidate.rule is not None)
+        or (
+            held.outcome is not Outcome.GRADUATED
+            and candidate.taken_out >= held.taken_out + threshold
+        )
+    ]
+    return eligible, removed
+
+
+def graduation_to_line(graduate: Graduation) -> str:
+    """Write a graduation as one line of graduations.jsonl, with no newline at the end."""
+    return json.dumps(
+        {"v": FORMAT_VERSION, "id": graduate.id, **_content(graduate)}, ensure_ascii=False
+    )
+
+
+def graduation_from_line(line: str) -> Graduation:
+    """Read one line of graduations.jsonl, refusing anything that isn't a graduation as written."""
+    try:
+        record = json.loads(line)
+    except (ValueError, RecursionError) as error:
+        raise GraduationFormatError("not valid JSON") from error
+    if not isinstance(record, dict):
+        raise GraduationFormatError("a graduation is a JSON object")
+    version = record.get("v")
+    if type(version) is not int or version != FORMAT_VERSION:
+        raise GraduationFormatError(f"format version {version!r} isn't one this reads")
+    unknown = sorted(set(record) - FIELDS)
+    if unknown:
+        raise GraduationFormatError(f"unknown field {unknown[0]!r}")
+    try:
+        graduate = _graduation(record)
+    except GraduationFormatError:
+        raise
+    except ValueError as error:
+        raise GraduationFormatError(str(error)) from error
+    if record.get("id") != graduate.id:
+        raise GraduationFormatError(
+            f"id {record.get('id')!r} doesn't match the record ({graduate.id}): "
+            "it isn't edited by hand"
+        )
+    return graduate
+
+
+def _graduation(record: dict[str, Any]) -> Graduation:
+    outcome = record.get("outcome")
+    if outcome not in {item.value for item in Outcome}:
+        raise GraduationFormatError(f"outcome {outcome!r} isn't one this reads")
+    alternatives = record.get("alternatives", [])
+    if not isinstance(alternatives, list):
+        raise GraduationFormatError("alternatives must be a list of text")
+    rule = record.get("rule")
+    if rule is not None and not isinstance(rule, str):
+        raise GraduationFormatError("rule must be a rule's title")
+    phrase, at = record.get("phrase"), record.get("at")
+    if not isinstance(phrase, str) or not isinstance(at, str):
+        raise GraduationFormatError("a graduation needs its phrase and its time as text")
+    try:
+        when = datetime.fromisoformat(at)
+    except ValueError as error:
+        raise GraduationFormatError(f"at {at!r} isn't an ISO time") from error
+    distances = record.get("distances")
+    if distances is not None and (
+        not isinstance(distances, list)
+        or len(distances) != 2
+        or not all(isinstance(d, int | float) and not isinstance(d, bool) for d in distances)
+    ):
+        raise GraduationFormatError("distances must be two numbers: with the rule and without")
+    return Graduation(
+        Outcome(outcome),
+        phrase,
+        tuple(alternatives),
+        rule,
+        record.get("taken_out"),  # type: ignore[arg-type]
+        when,
+        (float(distances[0]), float(distances[1])) if distances is not None else None,
+    )
+
+
+def _content(graduate: Graduation) -> dict[str, Any]:
+    content: dict[str, Any] = {
+        "outcome": graduate.outcome.value,
+        "phrase": graduate.phrase,
+        "alternatives": list(graduate.alternatives),
+        "rule": graduate.rule,
+        "taken_out": graduate.taken_out,
+        "at": graduate.at.isoformat(),
+    }
+    if graduate.distances is not None:
+        content["distances"] = list(graduate.distances)
+    return content
+
+
+def _present(rules: Document[RuleData], graduate: Graduation) -> bool:
+    """Whether the rules still ban the phrase, and keep any of the alternatives it brought."""
+    for section in rules.sections:
+        for entry in section.data.banned:
+            if any(_matches(word, graduate.phrase) for word in entry.words):
+                kept = {" ".join(bare_words(alternative)) for alternative in entry.alternatives}
+                if not graduate.alternatives or kept & set(graduate.alternatives):
+                    return True
+    return False
+
+
+def _banned_by(rules: Document[RuleData], phrase: str) -> str | None:
+    """The title of a rule that bans the phrase as one of its words, if one does."""
+    for section in rules.sections:
+        if any(_matches(word, phrase) for entry in section.data.banned for word in entry.words):
+            return section.title
+    return None
+
+
+def _matches(word: str, phrase: str) -> bool:
+    """Whether a banned word is the phrase, compared bare."""
+    return " ".join(bare_words(word)) == phrase
+
+
+def _found(found: list[Finding]) -> str:
+    lines = "\n".join(
+        f"- line {finding.line}: found {json.dumps(finding.found, ensure_ascii=False)}"
+        + (f"; instead: {json.dumps(list(finding.alternatives))}" if finding.alternatives else "")
+        for finding in found
+    )
+    return tagged("found", lines)
+
+
+def _mean(values: list[int]) -> float:
+    return sum(values) / len(values)

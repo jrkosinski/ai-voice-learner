@@ -80,6 +80,7 @@ def test_a_word_swapped_the_same_way_often_enough_is_a_candidate() -> None:
         cut=0,
         put_back=0,
         rule=None,
+        written="utilize",
     )
     assert candidate.net == 3
     assert found(*edits[:2]) == []
@@ -94,7 +95,9 @@ def test_a_word_put_back_counts_against_taking_it_out() -> None:
 
 def test_a_word_cut_often_enough_is_a_candidate() -> None:
     edits = [pair(f"It really works, {n}.", f"It works, {n}.") for n in ("a", "b", "c")]
-    assert found(*edits) == [Candidate("really", 3, (), cut=3, put_back=0, rule=None)]
+    assert found(*edits) == [
+        Candidate("really", 3, (), cut=3, put_back=0, rule=None, written="really")
+    ]
 
 
 def test_a_cut_of_common_words_alone_is_no_candidate() -> None:

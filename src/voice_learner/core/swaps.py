@@ -78,6 +78,7 @@ class Candidate:
     wrote in its place, in how many, most first; `cut` how many took it out with nothing in its
     place, and `put_back` how many it was written in. `rule` names the rule that bans it already,
     when one does: `swapped_for` then holds only the new alternatives, and `taken_out` counts those.
+    `written` is the phrase as the person first wrote it, punctuation and all.
     """
 
     phrase: str
@@ -86,6 +87,7 @@ class Candidate:
     cut: int
     put_back: int
     rule: str | None
+    written: str = ""
 
     @property
     def net(self) -> int:
@@ -116,6 +118,47 @@ def runs(before: str, after: str, *, words: bool = False) -> list[Run]:
 
 def candidates(voice: Voice, pairs: Iterable[Pair], *, threshold: int) -> list[Candidate]:
     """The phrases taken out often enough to ban, highest net first, from the pairs."""
+    tally = _tally(pairs)
+    found: list[Candidate] = []
+    for phrase in (phrase for phrase, count in tally.taken.items() if count >= threshold):
+        written = tally.written_as[phrase]
+        rule, known = _banned(voice, written, phrase)
+        swapped = tally.swapped.get(phrase, Counter())
+        alternatives = sorted(swapped.items(), key=lambda item: (-item[1], item[0]))
+        if rule is not None:
+            fresh = tuple(
+                (alt, n) for alt, n in alternatives if alt not in known and n >= threshold
+            )
+            if fresh:
+                taken = sum(n for _, n in fresh)
+                found.append(Candidate(phrase, taken, fresh, 0, 0, rule, written))
+            continue
+        words = tuple(phrase.split())
+        back = sum(any(holds(text, words) for text in learn.written) for learn in tally.learns)
+        candidate = Candidate(
+            phrase, tally.taken[phrase], tuple(alternatives), tally.cut[phrase], back, None, written
+        )
+        if candidate.net >= threshold:
+            found.append(candidate)
+    return sorted(found, key=lambda candidate: (-candidate.net, candidate.phrase))
+
+
+def taken_out(pairs: Iterable[Pair]) -> Counter[str]:
+    """How many learns took each phrase out, every phrase, whatever the threshold."""
+    return _tally(pairs).taken
+
+
+@dataclass(slots=True)
+class _Tally:
+    learns: list[_Learn]
+    taken: Counter[str]
+    swapped: dict[str, Counter[str]]
+    cut: Counter[str]
+    written_as: dict[str, str]
+
+
+def _tally(pairs: Iterable[Pair]) -> _Tally:
+    """The learns, and what each phrase was taken out for, in how many, as first written."""
     learns: dict[tuple[object, ...], _Learn] = {}
     seen: set[tuple[str, str]] = set()
     written_as: dict[str, str] = {}
@@ -148,23 +191,7 @@ def candidates(voice: Voice, pairs: Iterable[Pair], *, threshold: int) -> list[C
                     swapped.setdefault(old, Counter())[new] += 1
                 else:
                     cut[old] += 1
-    found: list[Candidate] = []
-    for phrase in (phrase for phrase, count in taken.items() if count >= threshold):
-        rule, known = _banned(voice, written_as[phrase], phrase)
-        alternatives = sorted(swapped.get(phrase, Counter()).items(), key=lambda i: (-i[1], i[0]))
-        if rule is not None:
-            fresh = tuple(
-                (alt, n) for alt, n in alternatives if alt not in known and n >= threshold
-            )
-            if fresh:
-                found.append(Candidate(phrase, sum(n for _, n in fresh), fresh, 0, 0, rule))
-            continue
-        words = tuple(phrase.split())
-        back = sum(any(_holds(text, words) for text in learn.written) for learn in learns.values())
-        candidate = Candidate(phrase, taken[phrase], tuple(alternatives), cut[phrase], back, None)
-        if candidate.net >= threshold:
-            found.append(candidate)
-    return sorted(found, key=lambda candidate: (-candidate.net, candidate.phrase))
+    return _Tally(list(learns.values()), taken, swapped, cut, written_as)
 
 
 @dataclass(slots=True)
@@ -175,7 +202,7 @@ class _Learn:
     written: list[tuple[str, ...]] = field(default_factory=list)
 
 
-def _holds(text: tuple[str, ...], words: tuple[str, ...]) -> bool:
+def holds(text: tuple[str, ...], words: tuple[str, ...]) -> bool:
     """Whether the words come one after another somewhere in the text."""
     size = len(words)
     return any(text[start : start + size] == words for start in range(len(text) - size + 1))
@@ -190,6 +217,11 @@ def _banned(voice: Voice, written: str, phrase: str) -> tuple[str | None, set[st
             rule = rule or finding.rule
             known |= {_phrase(alternative.split()) for alternative in finding.alternatives}
     return rule, known
+
+
+def bare_words(text: str) -> tuple[str, ...]:
+    """A text's words as they're compared: in any case, without punctuation, dashes left out."""
+    return _words(text.split())
 
 
 def _words(words: Sequence[str]) -> tuple[str, ...]:

@@ -7,6 +7,7 @@ from typing import Protocol
 from voice_learner.core.documents import ClaimData, Document, RuleData
 from voice_learner.core.evidence import Sample
 from voice_learner.core.voice import Voice
+from voice_learner.ports.graduations import GraduationLog
 from voice_learner.ports.pairs import PairLog
 from voice_learner.ports.questions import QuestionLog
 
@@ -22,6 +23,11 @@ class VoiceStore(Protocol):
     @property
     def questions(self) -> QuestionLog:
         """The questions the voice asked about edits, and their answers."""
+        ...
+
+    @property
+    def graduations(self) -> GraduationLog:
+        """What became of the voice's candidates: graduated, vetoed, or taken out."""
         ...
 
     def load(self) -> Voice:

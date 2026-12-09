@@ -15,7 +15,8 @@ writes; the model; drafting and rewriting in a voice, as a library; the checks a
 PRELUDE's benchmark, run against the rewrite; and learning's first steps, a person's edits recorded
 as pairs and their reasons read: one-offs set aside, stated rules added, and questions asked where
 an edit is unclear; the evidence for and against each rule code can check; and the words the person
-swaps and cuts, counted. The rest of the learner comes in pull requests from here.
+swaps and cuts, counted and graduated into the rules behind a replay gate. The rest of the learner
+comes in pull requests from here.
 
 ## Pairs
 
@@ -52,6 +53,7 @@ A voice is a folder of files a person can read and edit:
 - `EditPatterns.md`: a few before and after pairs that show how the rules sound
 - `pairs.jsonl`: every pair (layer 1)
 - `questions.jsonl`: the questions the learner asked about edits, and their answers
+- `graduations.jsonl`: what became of each candidate to ban: graduated, vetoed, or taken out
 - `samples/`: the person's own writing, Markdown (`.md`, `.markdown`) or text (`.txt`) files, if
   they supply any
 - `voice.toml`: settings
@@ -249,8 +251,31 @@ back.
 A phrase taken out in more learns than it was put back in, by the voice's `graduate_after` or more,
 is a candidate: a phrase the voice could ban, with what the person wrote in its place as the
 alternatives. One a rule bans already is a candidate only for an alternative its rules lack that
-reached the threshold itself. A learn, an answer and `recount` report the candidates, and write
-nothing: graduating them is consolidation's job. `docs/decisions/0019` says why.
+reached the threshold itself. A learn, an answer and `recount` report the candidates and graduate
+none of them: graduating them is consolidation's job. `docs/decisions/0019` says why.
+
+## Graduation
+
+`consolidate` graduates candidates into `WritingStyle.md`. A new word goes into one rule at the end,
+"Learned Word Choices", made the first time it's needed, as a banned entry with what the person
+wrote in its place; a word a rule bans already gains its new alternatives in its own entry. A phrase
+with punctuation between its words is left out: a ban couldn't find it as the person wrote it.
+
+Before it graduates, the replay gate checks it. Up to `replays` past edits whose before holds the
+word, the most recent first, are rewritten in the voice; a rewrite that holds the word is fixed for
+it alone, as the cut pass would once it's banned, a fix that isn't a cut thrown away. For new
+alternatives to a ban, the fix with them is held against the fix with the ban as it stands. Each is
+held against what the person wrote, in words changed. The gate only vetoes: a candidate is blocked
+when its fixes sit further from the person's text by more than half a word an edit, on average.
+With the cut pass off, nothing enforces a ban in drafts, and candidates graduate without the gate.
+
+Every graduation and veto is recorded in `graduations.jsonl`, and so is a graduate the person has
+since taken out of the rules, when a learn, an answer, a recount or a consolidation notices it. A
+word vetoed or taken out comes back as a candidate once it's been taken out in as many more learns
+as the threshold. Under `[learning]` in `voice.toml`,
+`graduation = "automatic"` consolidates after every learn (`manual`, the default, waits to be
+asked), and `replays` sets how many edits the gate rewrites, 4 by default; 0 switches the gate
+off. `docs/decisions/0020` says why.
 
 ## Checks and the Cut Pass
 

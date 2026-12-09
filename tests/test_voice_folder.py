@@ -7,11 +7,13 @@ from pathlib import Path
 
 import pytest
 
+from voice_learner.adapters.graduation_file import JsonlGraduationLog
 from voice_learner.adapters.pair_file import JsonlPairLog
 from voice_learner.adapters.question_file import JsonlQuestionLog
 from voice_learner.adapters.voice_folder import VoiceFolder
 from voice_learner.core.documents import RuleData, VoiceFormatError, parse_rules
 from voice_learner.core.evidence import Sample
+from voice_learner.core.graduation import Graduation, Outcome
 from voice_learner.core.pairs import Channel, Pair
 from voice_learner.core.questions import Question
 from voice_learner.core.voice import Settings, parse_settings
@@ -52,6 +54,14 @@ def test_the_cut_pass_is_on_unless_a_voice_switches_it_off() -> None:
     assert off.cut_pass is False
 
 
+def test_graduation_is_manual_with_four_replays_unless_a_voice_says_otherwise() -> None:
+    default = parse_settings("", default_name="x")
+    assert (default.graduation, default.replays) == ("manual", 4)
+    text = '[learning]\ngraduation = "automatic"\nreplays = 0\n'
+    chosen = parse_settings(text, default_name="x")
+    assert (chosen.graduation, chosen.replays) == ("automatic", 0)
+
+
 def test_reasons_are_read_unless_a_voice_switches_reading_off() -> None:
     assert parse_settings("", default_name="x").read_reasons is True
     off = parse_settings("[learning]\nread_reasons = false\n", default_name="x")
@@ -83,6 +93,9 @@ def test_a_voice_that_names_no_model_leaves_it_to_the_adapter() -> None:
         ("[model]\nname = 'claude-opus-5-5 '", "name"),
         ("[writing]\ncut_pass = 'yes'", "cut_pass"),
         ("[learning]\nread_reasons = 1", "read_reasons"),
+        ("[learning]\ngraduation = 'sometimes'", "graduation"),
+        ("[learning]\nreplays = -1", "replays"),
+        ("[learning]\nreplays = true", "replays"),
         ("[writing]\nlength = 3", "length"),
         ("[model]\ntemperature = 0.2", "temperature"),
     ],
@@ -186,6 +199,15 @@ def test_a_sample_that_isnt_utf8_or_a_samples_file_is_refused_by_name(tmp_path: 
     (folder / "samples" / "old.md").write_bytes(b"Caf\xe9\n")
     with pytest.raises(VoiceFormatError, match=r"samples/old\.md.*UTF-8"):
         VoiceFolder(folder).samples()
+
+
+def test_the_graduations_are_the_folders_graduations_jsonl(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    graduate = Graduation(
+        Outcome.VETOED, "utilize", ("use",), None, 3, datetime(2026, 12, 9, tzinfo=UTC)
+    )
+    VoiceFolder(folder).graduations.append([graduate])
+    assert JsonlGraduationLog(folder / "graduations.jsonl").read() == [graduate]
 
 
 def test_the_questions_are_the_folders_questions_jsonl(tmp_path: Path) -> None:
