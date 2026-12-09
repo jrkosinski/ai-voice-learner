@@ -2,6 +2,20 @@
 
 What's open, newest first, dated.
 
+## 2026-12-09
+
+- **My mined edits hold no candidate at three.** 123 edits, counted once a learn, give none at the
+  default threshold and three at two. Whether a voice's own record, learn by learn, gives more
+  shows once it grows
+- **A term renamed in separate learns looks like a habit.** Counting once a learn stops a rename
+  across one document; the same rename in three documents, learned apart, is three
+- **Common words alone aren't candidates.** Swapping "that" for "which", or cutting "so", is
+  sometimes the voice's own habit; those aren't offered
+- **Learns run as a batch can merge.** Learns at one time, through one channel, with one context and
+  reason count as one; a batch of them counts a habit once
+- **A swap at a sentence's start can read as a name.** Two capitalized words swapped there are taken
+  for names, a fact, as the miner takes them
+
 ## 2026-12-08
 
 - **Only rules code can check have counts.** Most rules are prose, and loose patterns need the

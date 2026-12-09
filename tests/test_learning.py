@@ -3,7 +3,7 @@
 import json
 import os
 from collections.abc import Iterable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -835,6 +835,62 @@ def test_an_answered_question_about_pairs_not_in_the_record_is_left_aside() -> N
     answer = Answer(stray.id, Reason(text="no"), WHEN, Reading.AGAINST)
     store = FakeVoiceStore(voice=voice_with(BANNED), questions=MemoryLog([stray, answer]))
     assert recount(store).counts == {"Banned Words": Evidence()}
+
+
+# Word swaps.
+
+
+def test_a_learn_reports_the_words_swapped_often_enough() -> None:
+    store = FakeVoiceStore()
+    for minutes, n in enumerate("ab"):
+        now = WHEN + timedelta(minutes=minutes)
+        learned = learn_from_texts(f"We utilize {n}.\n", f"We use {n}.\n", store=store, now=now)
+        assert learned.candidates == ()
+    learned = learn_from_texts("We utilize c.\n", "We use c.\n", store=store, now=LATER)
+    assert [(c.phrase, c.swapped_for) for c in learned.candidates] == [("utilize", (("use", 3),))]
+    assert recount(store).candidates == learned.candidates
+
+
+def test_a_one_off_swap_isnt_counted_and_the_threshold_is_the_voices() -> None:
+    settings = Settings(name="mine", graduate_after=2)
+    store = FakeVoiceStore(voice=Voice(settings, parse_rules(""), parse_essence(""), ""))
+    once = Reason(tags=frozenset({"this-once"}))
+    earlier = WHEN - timedelta(minutes=1)
+    learn_from_texts("We utilize a.\n", "We use a.\n", store=store, now=earlier, reason=once)
+    learned = learn_from_texts("We utilize b.\n", "We use b.\n", store=store, now=WHEN)
+    assert learned.candidates == ()
+    learned = learn_from_texts("We utilize c.\n", "We use c.\n", store=store, now=LATER)
+    assert learned.candidates[0].taken_out == 2
+
+
+def swapped_three_times(store: FakeVoiceStore) -> None:
+    for minutes, n in enumerate("ab"):
+        now = WHEN + timedelta(minutes=minutes)
+        learn_from_texts(f"We utilize {n}.\n", f"We use {n}.\n", store=store, now=now)
+
+
+def test_evidence_that_cant_be_saved_still_reports_the_candidates() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    swapped_three_times(store)
+    store.fail_save = PermissionError(13, "Permission denied", "WritingStyle.md")
+    learned = learn_from_texts(
+        "It is genuinely done.\n\nWe utilize c.\n",
+        "It is done.\n\nWe use c.\n",
+        store=store,
+        now=LATER,
+    )
+    assert learned.uncounted is not None
+    assert [candidate.phrase for candidate in learned.candidates] == ["utilize"]
+
+
+def test_an_answer_reports_the_candidates() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    swapped_three_times(store)
+    learned = learn_from_texts("We utilize c.\n", "We genuinely use c.\n", store=store, now=LATER)
+    assert learned.candidates == ()
+    tone = Reason(tags=frozenset({"tone"}))
+    answered = answer_question(learned.questions[0].id, tone, store=store, now=LATER)
+    assert [candidate.phrase for candidate in answered.candidates] == ["utilize"]
 
 
 def voice_with(rules: str) -> Voice:

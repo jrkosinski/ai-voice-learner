@@ -46,6 +46,9 @@ its GitHub release notes.
 - Evidence: each rule code can check counts the edits for it and against it, and the paragraphs of
   the person's own writing that break it, from their additions and a `samples/` folder. Counted
   again after every learn and answer, or with `recount`
+- Word swaps and cuts: counted across the record by code, once a learn, facts left out. A phrase
+  taken out often enough is reported as a candidate to ban, with the person's replacements as its
+  alternatives
 
 ## [0.0.1] - 2026-12-05
 

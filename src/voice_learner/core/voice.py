@@ -19,7 +19,8 @@ GRADUATE_AFTER = 3
 class Settings:
     """A voice's settings, from `voice.toml`.
 
-    `graduate_after` is how many pairs showing one pattern make it a candidate rule. `model` and
+    `graduate_after` is how often a pattern has to show before it's a candidate rule: for a word
+    swapped or cut, in that many separate learns, net of the learns that put it back. `model` and
     `effort` choose the model that drafts in this voice and how hard it thinks; left out, the model
     adapter's defaults apply. Which models and efforts exist is the adapter's to check.
 
