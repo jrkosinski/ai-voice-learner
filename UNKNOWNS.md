@@ -4,6 +4,16 @@ What's open, newest first, dated.
 
 ## 2026-12-09
 
+- **The gate's margin is a first guess.** Half a word an edit, on average. Live, on the two
+  candidates in my mined edits at two, one sat a third of a word closer with the rule and passed;
+  the other sat a word further, as I'd kept it in half the edits, and the margin vetoes it
+- **The gate replays the edits a candidate came from.** Those favor it; the veto catches the edits
+  where the person kept the word. The eval's held-out pairs never feed it
+- **A rewrite's drift dwarfs a word.** Rewrites sat 12 to 22 words from what I wrote; only the fix
+  for the word itself is compared, and the fix is trusted to change only the word
+- **A graduate's prose doesn't name it.** The learned rule's words live in its `voice` block, which
+  the drafter doesn't read; the cut pass enforces them
+
 - **My mined edits hold no candidate at three.** 123 edits, counted once a learn, give none at the
   default threshold and three at two. Whether a voice's own record, learn by learn, gives more
   shows once it grows

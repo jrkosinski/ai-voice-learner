@@ -16,6 +16,7 @@ from voice_learner.core.documents import (
     parse_rules,
 )
 from voice_learner.core.evidence import Sample
+from voice_learner.core.graduation import Graduation
 from voice_learner.core.pairs import Pair
 from voice_learner.core.questions import Answer, Question
 from voice_learner.core.voice import Settings, Voice
@@ -150,6 +151,7 @@ class FakeVoiceStore:
     voice: Voice = field(default_factory=voice_of)
     pairs: MemoryLog[Pair] = field(default_factory=MemoryLog)
     questions: MemoryLog[Question | Answer] = field(default_factory=MemoryLog)
+    graduations: MemoryLog[Graduation] = field(default_factory=MemoryLog)
     saved: list[str] = field(default_factory=list)
     fail_save: Exception | None = None
     writing: list[Sample] = field(default_factory=list)

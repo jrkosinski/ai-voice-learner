@@ -13,6 +13,8 @@ from typing import Any
 from voice_learner.core.documents import ClaimData, Document, RuleData, VoiceFormatError
 
 GRADUATE_AFTER = 3
+REPLAYS = 4
+GRADUATIONS = ("manual", "automatic")
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,8 +28,10 @@ class Settings:
 
     `cut_pass` switches the second pass after every draft or rewrite, the one that only cuts.
     `read_reasons` switches the model's reading of the words in a reason; with it off, words are
-    kept with the pairs and tags alone are acted on. Every mechanism has a switch, for the ablation
-    that measures what each one adds.
+    kept with the pairs and tags alone are acted on. `graduation` says when candidates graduate into
+    the rules: `manual`, when asked, or `automatic`, after every learn. `replays` is how many past
+    edits the replay gate rewrites for each candidate; 0 switches the gate off. Every mechanism has
+    a switch, for the ablation that measures what each one adds.
     """
 
     name: str
@@ -36,6 +40,8 @@ class Settings:
     effort: str | None = None
     cut_pass: bool = True
     read_reasons: bool = True
+    graduation: str = "manual"
+    replays: int = REPLAYS
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +76,9 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
     name = table.get("name", default_name)
     if not isinstance(name, str) or not name.strip():
         raise VoiceFormatError("name must be text with a character in it")
-    learning = _table(table, "learning", {"graduate_after", "read_reasons"})
+    learning = _table(
+        table, "learning", {"graduate_after", "read_reasons", "graduation", "replays"}
+    )
     graduate_after = learning.get("graduate_after", GRADUATE_AFTER)
     if type(graduate_after) is not int or graduate_after < 1:
         raise VoiceFormatError("graduate_after must be a whole number, 1 or more")
@@ -80,6 +88,12 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
     writing = _table(table, "writing", {"cut_pass"})
     cut_pass = _switch(writing, "cut_pass")
     read_reasons = _switch(learning, "read_reasons")
+    graduation = learning.get("graduation", "manual")
+    if graduation not in GRADUATIONS:
+        raise VoiceFormatError("graduation must be manual or automatic")
+    replays = learning.get("replays", REPLAYS)
+    if type(replays) is not int or replays < 0:
+        raise VoiceFormatError("replays must be a whole number, 0 or more")
     return Settings(
         name=name,
         graduate_after=graduate_after,
@@ -87,6 +101,8 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
         effort=effort,
         cut_pass=cut_pass,
         read_reasons=read_reasons,
+        graduation=graduation,
+        replays=replays,
     )
 
 

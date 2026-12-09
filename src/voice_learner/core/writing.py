@@ -262,7 +262,7 @@ def _cut_pass(
         completion = model.complete(system=system, prompt=prompt)
     except ModelError as error:
         return None, error.usage
-    if not _is_cut(draft, completion.text.strip()):
+    if not is_cut(draft, completion.text.strip()):
         return None, completion.usage
     return completion, completion.usage
 
@@ -281,7 +281,7 @@ def _instead(alternatives: tuple[str, ...]) -> str:
     return f"; instead: {_quoted(alternatives)}" if alternatives else ""
 
 
-def _is_cut(draft: str, edited: str) -> bool:
+def is_cut(draft: str, edited: str) -> bool:
     """Whether the edit is a cut of the draft: not much longer, and made of the draft's words."""
     if not edited or len(edited) > len(draft) * CUT_LIMIT:
         return False

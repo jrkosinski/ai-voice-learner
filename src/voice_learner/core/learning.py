@@ -31,9 +31,13 @@ on an answer.
 After a learn that records pairs, and after an answer, the evidence for each rule code can check is
 counted again from those pairs and the person's samples (`voice_learner.core.evidence`) and saved
 with the rules when it changed. The words the person swaps and cuts are counted with it, and a learn
-reports the phrases taken out often enough to ban (`voice_learner.core.swaps`). Counting that fails
-leaves the learn done, and says why; the next learn counts again. `recount` does the same on its
-own.
+reports the phrases taken out often enough to ban (`voice_learner.core.swaps`), less those held
+back; a graduate the person has taken out of the rules is recorded when it's noticed
+(`voice_learner.core.graduation`). Counting that fails leaves the learn done, and says why; the next
+learn counts again. `recount` does the same on its own.
+
+`consolidate` graduates the candidates the replay gate lets through into the rules, and records
+what became of each. With the voice's `graduation` automatic, it runs after every learn.
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ from datetime import datetime
 from voice_learner.core.baselines import BaselineFormatError
 from voice_learner.core.documents import Document, Evidence, RuleData, VoiceFormatError
 from voice_learner.core.evidence import count, with_counts
+from voice_learner.core.graduation import Graduation, Outcome, gate, review, with_graduated
 from voice_learner.core.hunks import hunks
 from voice_learner.core.pairs import Channel, Context, Pair, Reason
 from voice_learner.core.questions import Answer, Question, broken_rules
@@ -57,10 +62,10 @@ from voice_learner.core.reasons import (
     read_reason,
     unread,
 )
-from voice_learner.core.swaps import Candidate, candidates
+from voice_learner.core.swaps import Candidate, candidates, taken_out
 from voice_learner.core.voice import Voice
 from voice_learner.core.writing import WritingError
-from voice_learner.ports.model import Model, Usage
+from voice_learner.ports.model import Model, ModelError, Usage
 from voice_learner.ports.voices import VoiceStore
 from voice_learner.ports.workspace import Workspace
 
@@ -92,7 +97,10 @@ class Learned:
     says whether it was new to the voice. `questions` are the ones the pairs wait on. `unchecked`
     says why the edits weren't checked against the rules, when they couldn't be, and `uncounted`
     why the evidence wasn't counted again. `candidates` are the phrases the person has taken out of
-    drafts often enough that the voice could ban them. `usage` is what reading the reason used.
+    drafts often enough that the voice could ban them, and `removed` the graduates found taken out
+    of the rules. With the voice's `graduation` automatic, `consolidated` is what the consolidation
+    after the learn did, and `unconsolidated` why it couldn't run, when it failed. `usage` is what
+    reading the reason and the consolidation used.
     """
 
     pairs: tuple[Pair, ...]
@@ -104,6 +112,9 @@ class Learned:
     unchecked: str | None = None
     uncounted: str | None = None
     candidates: tuple[Candidate, ...] = ()
+    removed: tuple[Graduation, ...] = ()
+    consolidated: Consolidated | None = None
+    unconsolidated: str | None = None
     usage: Usage = field(default_factory=Usage)
 
 
@@ -112,7 +123,8 @@ class Answered:
     """An answer as kept, the rule it stated or went against, if one, and what reading used.
 
     `uncounted` says why the evidence wasn't counted again after it, when it couldn't be, and
-    `candidates` are the phrases taken out often enough to ban, counting the pairs it let in.
+    `candidates` are the phrases taken out often enough to ban, counting the pairs it let in, and
+    `removed` the graduates found taken out of the rules.
     """
 
     answer: Answer
@@ -120,6 +132,7 @@ class Answered:
     rule_added: bool = False
     uncounted: str | None = None
     candidates: tuple[Candidate, ...] = ()
+    removed: tuple[Graduation, ...] = ()
     usage: Usage = field(default_factory=Usage)
 
 
@@ -208,8 +221,16 @@ def answer_question(
         saved = f"the rule {read.rule!r} is saved; " if read.rules is not None else ""
         message = f"{saved}the answer can't be kept: {error.strerror}"
         raise LearningError(message, usage=read.usage) from error
-    uncounted, offered = _counted(store)
-    return Answered(answer, read.rule, read.added, uncounted, offered, read.usage)
+    counted = _counted(store, now)
+    return Answered(
+        answer,
+        read.rule,
+        read.added,
+        counted.skipped,
+        counted.candidates,
+        counted.removed,
+        read.usage,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,41 +243,76 @@ class Counted:
 
     counts: dict[str, Evidence]
     candidates: tuple[Candidate, ...] = ()
+    removed: tuple[Graduation, ...] = ()
     skipped: str | None = None
 
 
-def recount(store: VoiceStore) -> Counted:
+def recount(store: VoiceStore, *, now: datetime) -> Counted:
     """Count the evidence for each rule code can check, and save it with the rules if it changed.
 
     Samples that can't be read are left out, and the edits counted without them. The word swaps
-    and cuts are counted too, and come back as candidates; nothing is written for them.
+    and cuts are counted too, and come back as candidates, less the ones held back
+    (`voice_learner.core.graduation`); a graduate the person has taken out is recorded.
     """
-    counted, rules = _tally(store)
+    _check_time(now)
+    counted, rules, removed = _tally(store, now)
     if rules is not None:
         _save_counts(store, rules)
+    _record_removed(store, removed)
     return counted
 
 
-def _tally(store: VoiceStore) -> tuple[Counted, Document[RuleData] | None]:
-    """Count everything, and the rules with the counts in them when those changed."""
+def _tally(
+    store: VoiceStore, now: datetime
+) -> tuple[Counted, Document[RuleData] | None, list[Graduation]]:
+    """Count everything, and find what the person took out of the rules since it was recorded.
+
+    Returns the counts and candidates, the rules when the counts changed them, and a record of each
+    graduate taken out.
+    """
     try:
         voice = store.load()
         entries = store.questions.read()
         recorded = store.pairs.read()
     except (ValueError, OSError) as error:
         raise LearningError(f"the evidence can't be counted: {_cause(error)}") from error
-    skipped = None
+    problems: list[str] = []
     try:
         samples = store.samples()
     except (ValueError, OSError) as error:
         samples = []
-        skipped = f"the samples can't be read, and only the edits are counted: {_cause(error)}"
+        problems.append(
+            f"the samples can't be read, and only the edits are counted: {_cause(error)}"
+        )
     pairs = learnable(recorded, entries)
     counts = count(voice, pairs, samples, decided=_decided(recorded, entries))
     rules = with_counts(voice.rules, counts)
-    found = candidates(voice, pairs, threshold=voice.settings.graduate_after)
+    threshold = voice.settings.graduate_after
+    found = candidates(voice, pairs, threshold=threshold)
+    removed: list[Graduation] = []
+    try:
+        records = store.graduations.read()
+    except (ValueError, OSError) as error:
+        problems.append(
+            f"the graduations can't be read, and candidates aren't held back: {_cause(error)}"
+        )
+        eligible = found
+    else:
+        eligible, removed = review(
+            found, records, voice.rules, counts=taken_out(pairs), threshold=threshold, now=now
+        )
     changed = rules if rules is not voice.rules else None
-    return Counted(counts, tuple(found), skipped), changed
+    skipped = "; ".join(problems) or None
+    return Counted(counts, tuple(eligible), tuple(removed), skipped), changed, removed
+
+
+def _record_removed(store: VoiceStore, removed: list[Graduation]) -> None:
+    if removed:
+        try:
+            store.graduations.append(removed)
+        except OSError as error:
+            message = f"the graduates taken out can't be recorded: {_cause(error)}"
+            raise LearningError(message) from error
 
 
 def _save_counts(store: VoiceStore, rules: Document[RuleData]) -> None:
@@ -285,21 +341,171 @@ def _decided(
     return decided
 
 
-def _counted(store: VoiceStore) -> tuple[str | None, tuple[Candidate, ...]]:
-    """Count again: why not, or why samples were left out, when either happened; the candidates.
+def _counted(store: VoiceStore, now: datetime) -> Counted:
+    """Count again, saving what can be saved; `skipped` says what went wrong, when anything did.
 
-    Counts that can't be saved leave the candidates counted.
+    Counts that can't be saved, or removals that can't be recorded, leave the rest counted.
     """
     try:
-        counted, rules = _tally(store)
+        counted, rules, removed = _tally(store, now)
     except LearningError as error:
-        return str(error), ()
-    if rules is not None:
-        try:
+        return Counted({}, skipped=str(error))
+    problems = [counted.skipped] if counted.skipped else []
+    try:
+        if rules is not None:
             _save_counts(store, rules)
-        except LearningError as error:
-            return str(error), counted.candidates
-    return counted.skipped, counted.candidates
+    except LearningError as error:
+        problems.append(str(error))
+    try:
+        _record_removed(store, removed)
+    except LearningError as error:
+        problems.append(str(error))
+    return replace(counted, skipped="; ".join(problems) or None)
+
+
+@dataclass(frozen=True, slots=True)
+class Consolidated:
+    """What a consolidation did.
+
+    The candidates it graduated and the ones the replay gate vetoed; the graduates it found taken
+    out; the candidates it skipped, each with why; why the evidence wasn't counted again after it,
+    when it couldn't be; the candidates still open after it; and what the gate used.
+    """
+
+    graduated: tuple[Graduation, ...] = ()
+    vetoed: tuple[Graduation, ...] = ()
+    removed: tuple[Graduation, ...] = ()
+    skipped: tuple[tuple[str, str], ...] = ()
+    uncounted: str | None = None
+    candidates: tuple[Candidate, ...] = ()
+    usage: Usage = field(default_factory=Usage)
+
+
+def consolidate(store: VoiceStore, *, now: datetime, model: Model | None = None) -> Consolidated:
+    """Graduate the candidates the replay gate lets through into the rules, and record them all.
+
+    With the voice's `replays` at 0 the gate is off, and candidates graduate with no model. The
+    rules are saved first, and the records after: rules that can't be saved record nothing.
+    """
+    _check_time(now)
+    try:
+        voice = store.load()
+        entries = store.questions.read()
+        recorded = store.pairs.read()
+        records = store.graduations.read()
+    except (ValueError, OSError) as error:
+        raise LearningError(f"the voice can't be read: {_cause(error)}") from error
+    settings = voice.settings
+    pairs = learnable(recorded, entries)
+    found = candidates(voice, pairs, threshold=settings.graduate_after)
+    eligible, removed = review(
+        found,
+        records,
+        voice.rules,
+        counts=taken_out(pairs),
+        threshold=settings.graduate_after,
+        now=now,
+    )
+    rules = voice.rules
+    graduated: list[Graduation] = []
+    vetoed: list[Graduation] = []
+    skipped: list[tuple[str, str]] = []
+    usage = Usage()
+    for candidate in eligible:
+        try:
+            updated, title = with_graduated(replace(voice, rules=rules), candidate)
+        except ValueError as error:
+            skipped.append((candidate.phrase, str(error)))
+            continue
+        alternatives = tuple(alternative for alternative, _ in candidate.swapped_for)
+        distances = None
+        if settings.replays and settings.cut_pass:
+            if model is None:
+                skipped.append((candidate.phrase, "no model to run the replay gate"))
+                continue
+            try:
+                gated = gate(
+                    candidate,
+                    voice=replace(voice, rules=rules),
+                    rules=updated,
+                    pairs=pairs,
+                    model=model,
+                    replays=settings.replays,
+                )
+            except ModelError as error:
+                usage += error.usage
+                skipped.append((candidate.phrase, f"the replay gate's model failed: {error}"))
+                continue
+            usage += gated.usage
+            distances = gated.distances
+            if gated.vetoed:
+                vetoed.append(
+                    Graduation(
+                        Outcome.VETOED,
+                        candidate.phrase,
+                        alternatives,
+                        title,
+                        candidate.taken_out,
+                        now,
+                        distances,
+                    )
+                )
+                continue
+        rules = updated
+        graduated.append(
+            Graduation(
+                Outcome.GRADUATED,
+                candidate.phrase,
+                alternatives,
+                title,
+                candidate.taken_out,
+                now,
+                distances,
+            )
+        )
+    if rules is not voice.rules:
+        try:
+            store.save_rules(rules)
+        except (ValueError, OSError) as error:
+            message = f"the graduates can't be saved: {_cause(error)}; nothing was recorded"
+            raise LearningError(message, usage=usage) from error
+    if removed or graduated or vetoed:
+        try:
+            store.graduations.append([*removed, *graduated, *vetoed])
+        except OSError as error:
+            saved = "the rules are saved; " if rules is not voice.rules else ""
+            message = f"{saved}the record of what graduated can't be kept: {_cause(error)}"
+            raise LearningError(message, usage=usage) from error
+    counted = _counted(store, now)
+    return Consolidated(
+        tuple(graduated),
+        tuple(vetoed),
+        tuple(removed) + counted.removed,
+        tuple(skipped),
+        counted.skipped,
+        counted.candidates,
+        usage,
+    )
+
+
+def _automatic(
+    store: VoiceStore, model: Model | None, now: datetime
+) -> tuple[Consolidated | None, str | None, Usage]:
+    """Consolidate after a learn, when the voice says to.
+
+    Returns what it did, or why it couldn't, and what it used.
+    """
+    try:
+        automatic = store.load().settings.graduation == "automatic"
+    except VoiceFormatError:
+        return None, None, Usage()
+    if not automatic:
+        return None, None, Usage()
+    try:
+        consolidated = consolidate(store, now=now, model=model)
+    except LearningError as error:
+        return None, str(error), error.usage
+    return consolidated, None, consolidated.usage
 
 
 def _cause(error: ValueError | OSError) -> str:
@@ -388,7 +594,12 @@ def _record(
         saved = f"the rule {read.rule!r} is saved; " if read and read.rules is not None else ""
         message = f"{saved}the pairs can't be recorded: {error.strerror}"
         raise LearningError(message, usage=usage) from error
-    uncounted, offered = _counted(store)
+    counted = _counted(store, now)
+    consolidated, unconsolidated, spent = _automatic(store, model, now)
+    uncounted, offered, removed = counted.skipped, counted.candidates, counted.removed
+    if consolidated is not None:
+        uncounted, offered = consolidated.uncounted, consolidated.candidates
+        removed += consolidated.removed
     return Learned(
         pairs=pairs,
         added=added,
@@ -399,7 +610,10 @@ def _record(
         unchecked=unchecked,
         uncounted=uncounted,
         candidates=offered,
-        usage=usage,
+        removed=removed,
+        consolidated=consolidated,
+        unconsolidated=unconsolidated,
+        usage=usage + spent,
     )
 
 
