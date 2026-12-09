@@ -30,8 +30,10 @@ on an answer.
 
 After a learn that records pairs, and after an answer, the evidence for each rule code can check is
 counted again from those pairs and the person's samples (`voice_learner.core.evidence`) and saved
-with the rules when it changed. Counting that fails leaves the learn done, and says why; the next
-learn counts again. `recount` does the same on its own.
+with the rules when it changed. The words the person swaps and cuts are counted with it, and a learn
+reports the phrases taken out often enough to ban (`voice_learner.core.swaps`). Counting that fails
+leaves the learn done, and says why; the next learn counts again. `recount` does the same on its
+own.
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from voice_learner.core.baselines import BaselineFormatError
-from voice_learner.core.documents import Evidence, VoiceFormatError
+from voice_learner.core.documents import Document, Evidence, RuleData, VoiceFormatError
 from voice_learner.core.evidence import count, with_counts
 from voice_learner.core.hunks import hunks
 from voice_learner.core.pairs import Channel, Context, Pair, Reason
@@ -55,6 +57,7 @@ from voice_learner.core.reasons import (
     read_reason,
     unread,
 )
+from voice_learner.core.swaps import Candidate, candidates
 from voice_learner.core.voice import Voice
 from voice_learner.core.writing import WritingError
 from voice_learner.ports.model import Model, Usage
@@ -88,7 +91,8 @@ class Learned:
     reason was taken, None with no reason. `rule` names a rule the reason stated, and `rule_added`
     says whether it was new to the voice. `questions` are the ones the pairs wait on. `unchecked`
     says why the edits weren't checked against the rules, when they couldn't be, and `uncounted`
-    why the evidence wasn't counted again. `usage` is what reading the reason used.
+    why the evidence wasn't counted again. `candidates` are the phrases the person has taken out of
+    drafts often enough that the voice could ban them. `usage` is what reading the reason used.
     """
 
     pairs: tuple[Pair, ...]
@@ -99,6 +103,7 @@ class Learned:
     questions: tuple[Question, ...] = ()
     unchecked: str | None = None
     uncounted: str | None = None
+    candidates: tuple[Candidate, ...] = ()
     usage: Usage = field(default_factory=Usage)
 
 
@@ -106,13 +111,15 @@ class Learned:
 class Answered:
     """An answer as kept, the rule it stated or went against, if one, and what reading used.
 
-    `uncounted` says why the evidence wasn't counted again after it, when it couldn't be.
+    `uncounted` says why the evidence wasn't counted again after it, when it couldn't be, and
+    `candidates` are the phrases taken out often enough to ban, counting the pairs it let in.
     """
 
     answer: Answer
     rule: str | None = None
     rule_added: bool = False
     uncounted: str | None = None
+    candidates: tuple[Candidate, ...] = ()
     usage: Usage = field(default_factory=Usage)
 
 
@@ -201,22 +208,37 @@ def answer_question(
         saved = f"the rule {read.rule!r} is saved; " if read.rules is not None else ""
         message = f"{saved}the answer can't be kept: {error.strerror}"
         raise LearningError(message, usage=read.usage) from error
-    return Answered(answer, read.rule, read.added, _counted(store), read.usage)
+    uncounted, offered = _counted(store)
+    return Answered(answer, read.rule, read.added, uncounted, offered, read.usage)
 
 
 @dataclass(frozen=True, slots=True)
 class Counted:
-    """The evidence as counted, and why the samples were left out, when they had to be."""
+    """The evidence as counted, the phrases the voice could ban, and why samples were left out.
+
+    `candidates` are the phrases the person took out of drafts, net of putting them back, at least
+    the voice's `graduate_after` times (`voice_learner.core.swaps`).
+    """
 
     counts: dict[str, Evidence]
+    candidates: tuple[Candidate, ...] = ()
     skipped: str | None = None
 
 
 def recount(store: VoiceStore) -> Counted:
     """Count the evidence for each rule code can check, and save it with the rules if it changed.
 
-    Samples that can't be read are left out, and the edits counted without them.
+    Samples that can't be read are left out, and the edits counted without them. The word swaps
+    and cuts are counted too, and come back as candidates; nothing is written for them.
     """
+    counted, rules = _tally(store)
+    if rules is not None:
+        _save_counts(store, rules)
+    return counted
+
+
+def _tally(store: VoiceStore) -> tuple[Counted, Document[RuleData] | None]:
+    """Count everything, and the rules with the counts in them when those changed."""
     try:
         voice = store.load()
         entries = store.questions.read()
@@ -232,12 +254,16 @@ def recount(store: VoiceStore) -> Counted:
     pairs = learnable(recorded, entries)
     counts = count(voice, pairs, samples, decided=_decided(recorded, entries))
     rules = with_counts(voice.rules, counts)
-    if rules is not voice.rules:
-        try:
-            store.save_rules(rules)
-        except (ValueError, OSError) as error:
-            raise LearningError(f"the evidence can't be saved: {_cause(error)}") from error
-    return Counted(counts, skipped)
+    found = candidates(voice, pairs, threshold=voice.settings.graduate_after)
+    changed = rules if rules is not voice.rules else None
+    return Counted(counts, tuple(found), skipped), changed
+
+
+def _save_counts(store: VoiceStore, rules: Document[RuleData]) -> None:
+    try:
+        store.save_rules(rules)
+    except (ValueError, OSError) as error:
+        raise LearningError(f"the evidence can't be saved: {_cause(error)}") from error
 
 
 def _decided(
@@ -259,12 +285,21 @@ def _decided(
     return decided
 
 
-def _counted(store: VoiceStore) -> str | None:
-    """Count the evidence again: why not, or why the samples were left out, when either happened."""
+def _counted(store: VoiceStore) -> tuple[str | None, tuple[Candidate, ...]]:
+    """Count again: why not, or why samples were left out, when either happened; the candidates.
+
+    Counts that can't be saved leave the candidates counted.
+    """
     try:
-        return recount(store).skipped
+        counted, rules = _tally(store)
     except LearningError as error:
-        return str(error)
+        return str(error), ()
+    if rules is not None:
+        try:
+            _save_counts(store, rules)
+        except LearningError as error:
+            return str(error), counted.candidates
+    return counted.skipped, counted.candidates
 
 
 def _cause(error: ValueError | OSError) -> str:
@@ -353,6 +388,7 @@ def _record(
         saved = f"the rule {read.rule!r} is saved; " if read and read.rules is not None else ""
         message = f"{saved}the pairs can't be recorded: {error.strerror}"
         raise LearningError(message, usage=usage) from error
+    uncounted, offered = _counted(store)
     return Learned(
         pairs=pairs,
         added=added,
@@ -361,7 +397,8 @@ def _record(
         rule_added=read is not None and read.added,
         questions=tuple(questions),
         unchecked=unchecked,
-        uncounted=_counted(store),
+        uncounted=uncounted,
+        candidates=offered,
         usage=usage,
     )
 

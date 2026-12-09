@@ -14,8 +14,8 @@ record of one correction that everything else learns from; the voice folder the 
 writes; the model; drafting and rewriting in a voice, as a library; the checks and the cut pass;
 PRELUDE's benchmark, run against the rewrite; and learning's first steps, a person's edits recorded
 as pairs and their reasons read: one-offs set aside, stated rules added, and questions asked where
-an edit is unclear; and the evidence for and against each rule code can check. The rest of the
-learner comes in pull requests from here.
+an edit is unclear; the evidence for and against each rule code can check; and the words the person
+swaps and cuts, counted. The rest of the learner comes in pull requests from here.
 
 ## Pairs
 
@@ -235,6 +235,22 @@ The counts are taken again from the whole record after every learn and every ans
 they change; `recount` does it on its own. Samples that can't be read are left out, and the edits
 counted without them. A rule code can't check keeps the counts it has.
 `docs/decisions/0018` says why.
+
+## Word Swaps and Cuts
+
+The words a person swaps and cuts are counted across the record, by code. Each edit is aligned word
+by word, in any case and without punctuation or dashes. A run of up to three words replaced by up to
+three is a swap, and one taken out with nothing in its place a cut; longer changes are rewrites. A
+change that holds a fact (a number, code, a link, a name) is left out, and so is a phrase of common
+words alone (the, of, it...). A phrase counts once a learn, however many paragraphs take it out:
+a word renamed across a document is one decision. A learn that writes the phrase anywhere puts it
+back.
+
+A phrase taken out in more learns than it was put back in, by the voice's `graduate_after` or more,
+is a candidate: a phrase the voice could ban, with what the person wrote in its place as the
+alternatives. One a rule bans already is a candidate only for an alternative its rules lack that
+reached the threshold itself. A learn, an answer and `recount` report the candidates, and write
+nothing: graduating them is consolidation's job. `docs/decisions/0019` says why.
 
 ## Checks and the Cut Pass
 

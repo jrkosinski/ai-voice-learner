@@ -7,42 +7,23 @@ changed. The history mixes all three, and these rules keep the first kind.
 Each version is split into prose paragraphs. Headings (ATX and setext), tables, code, comments and
 front matter aren't prose; each list item is a paragraph of its own, in a quote or out of one. The
 paragraphs are aligned, and a changed paragraph is kept when it's still recognizably the same
-paragraph, it grew by no more than `GROWTH` words, and the words changed hold no fact: a number,
-code, a link, a task's box, or a name. A name is a capitalized word that isn't a common one, in the
-middle of a sentence (after a colon too); at a sentence's start, it's one the paragraph also has
-in the middle of a sentence, or one swapped for another. Every other change is counted once, by
-why it was dropped: added, cut, moved, rewritten, grown, or a fact.
+paragraph, it grew by no more than `GROWTH` words, and the words changed hold no fact, as the
+package's `runs` tells a fact: a number, code, a link, a task's box, or a name. Every other change
+is counted once, by why it was dropped: added, cut, moved, rewritten, grown, or a fact.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
 from voice_learner.core.hunks import paragraphs as core_paragraphs
+from voice_learner.core.swaps import runs
 
 # How alike a paragraph's words must stay to count as the same paragraph, edited.
 MIN_SIMILARITY = 0.5
 # How many more words an edit may add than it removes: a swap adds about what it takes away.
 GROWTH = 2
-
-# A task list's box, ticked or not, split into words.
-CHECKBOX = frozenset({"[", "]", "[x]", "[]"})
-# Words that start sentences without being names.
-COMMON = frozenset(
-    word
-    for line in (
-        "a an the this that these those it its we our us you your they their them he his him",
-        "she her i my me and but or nor so yet for if when while as because since though",
-        "although then than also in on at by to of from with without into onto over under after",
-        "before about across around through each every all some any no not none most many much",
-        "more less few one two first next last there here what which who whom whose why how",
-        "where is are was were be been being have has had do does did will would can could",
-        "should may might must",
-    )
-    for word in line.split()
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,67 +100,15 @@ def _pair_up(
 
 
 def _judge(before: str, after: str, sorted_: Changes) -> None:
-    old, new = before.split(), after.split()
-    named = _named(old) | _named(new)
-    removed = added = 0
-    fact = False
-    words = SequenceMatcher(None, old, new, autojunk=False)
-    for kind, i1, i2, j1, j2 in words.get_opcodes():
-        if kind != "equal":
-            removed += i2 - i1
-            added += j2 - j1
-            fact = fact or _fact(old, range(i1, i2), named) or _fact(new, range(j1, j2), named)
-            fact = fact or _swapped_names(old[i1:i2], new[j1:j2])
-    if fact:
+    changed = runs(before, after)
+    removed = sum(len(run.before) for run in changed)
+    added = sum(len(run.after) for run in changed)
+    if any(run.fact for run in changed):
         sorted_.content += 1
     elif added > removed + GROWTH:
         sorted_.grown += 1
     elif removed or added:
         sorted_.kept.append(Change(before, after))
-
-
-def _fact(words: Sequence[str], changed: range, named: set[str]) -> bool:
-    """Whether a changed word holds a fact: a number, code, a link, a task's box, or a name."""
-    for index in changed:
-        word = words[index]
-        if any(character.isdigit() for character in word) or "`" in word:
-            return True
-        if "://" in word or "](" in word or word.lower() in CHECKBOX:
-            return True
-        if _name_like(word) and (not _starts(words, index) or _core(word) in named):
-            return True
-    return False
-
-
-def _swapped_names(old: Sequence[str], new: Sequence[str]) -> bool:
-    """Whether one name-like word was swapped for another."""
-    return len(old) == len(new) == 1 and _name_like(old[0]) and _name_like(new[0])
-
-
-def _named(words: Sequence[str]) -> set[str]:
-    """The name-like words the paragraph has in the middle of a sentence."""
-    return {
-        _core(word)
-        for index, word in enumerate(words)
-        if _name_like(word) and not _starts(words, index)
-    }
-
-
-def _name_like(word: str) -> bool:
-    core = _core(word)
-    common = core.lower() in COMMON or core.startswith("I'")
-    return core[:1].isupper() and not common
-
-
-def _core(word: str) -> str:
-    return word.strip("\"'([{*_\u201c\u2018)]}.,;:!?\u201d\u2019")
-
-
-def _starts(words: Sequence[str], index: int) -> bool:
-    """Whether the word starts a sentence: first, or after a full stop, a question or a bang."""
-    if index == 0:
-        return True
-    return words[index - 1].rstrip("\"')]*_\u201d\u2019").endswith((".", "!", "?"))
 
 
 def _similarity(first: str, second: str) -> float:
