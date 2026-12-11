@@ -55,6 +55,8 @@ its GitHub release notes.
 - The MCP server, `voice-learner-mcp`: the verbs as tools over stdio for Claude Code or any MCP
   client, with `answer` for the learner's questions and `consolidate` for manual graduation; one or
   more voices, switched by name; the `mcp` SDK as the package's `mcp` extra
+- The README's Claude Code section: the `claude mcp add` line and the `.mcp.json` that start the
+  server from the checkout with uv
 
 ## [0.0.1] - 2026-12-05
 

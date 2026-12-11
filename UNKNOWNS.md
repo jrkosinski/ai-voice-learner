@@ -4,6 +4,9 @@ What's open, newest first, dated.
 
 ## 2026-12-11
 
+- **The Claude Code config names the checkout and the voice by their full paths.** Until a release
+  carries the server, `uv run --project` needs the checkout; after one, `uvx` takes its place and
+  only the voice folder stays a path
 - **The server's reports have no version.** Their shape is the report dataclasses', published as
   each tool's output schema; a client that saved one reads it against the shape of the day
 - **Parallel tool calls race the voice switch.** Tools run on worker threads, and a client may send
