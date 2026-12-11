@@ -441,6 +441,23 @@ async def test_consolidate_graduates_the_candidates_and_reports_them() -> None:
 
 
 @pytest.mark.anyio
+async def test_the_gate_asks_the_model_built_from_the_voice_when_it_runs() -> None:
+    served = Served(answers=lambda _system, _prompt: "We use it.\n")
+    served.store.pairs.append(
+        [
+            Pair("We utilize a.", "We use a.", Channel.FILE_EDIT, WHEN),
+            Pair("We utilize b.", "We use b.", Channel.BEFORE_AFTER, WHEN),
+            Pair("We utilize c.", "We use c.", Channel.FILE_EDIT, WHEN, reason=Reason(text="x")),
+        ]
+    )
+    errored, report, _ = await served.call("consolidate")
+    assert not errored
+    assert len(report["graduated"]) + len(report["vetoed"]) == 1
+    assert len(served.model.calls) == 3
+    assert served.settings_seen == [settings()]
+
+
+@pytest.mark.anyio
 async def test_consolidate_with_nothing_to_do_says_so() -> None:
     served = Served()
     errored, report, _ = await served.call("consolidate")

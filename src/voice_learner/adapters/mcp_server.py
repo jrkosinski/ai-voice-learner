@@ -92,8 +92,6 @@ class _Lazy:
         if self.built is None:
             try:
                 self.built = self.build()
-            except ModelError:
-                raise
             except (ValueError, OSError) as error:
                 raise ModelRejectedError(f"the model can't be built: {error}") from error
         return self.built.complete(system=system, prompt=prompt)
