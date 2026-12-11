@@ -2,6 +2,25 @@
 
 What's open, newest first, dated.
 
+## 2026-12-11
+
+- **The server's reports have no version.** Their shape is the report dataclasses', published as
+  each tool's output schema; a client that saved one reads it against the shape of the day
+- **Two clients would share the active voice.** The server holds one, and `voice` switches it for
+  every tool. Claude Code starts a server per project, so one client today
+- **`learn` and `consolidate` build a model they may not ask.** A reason of one-off tags alone, or
+  a gate at 0 replays, never calls it, yet the model is built from the voice's settings first, and
+  a missing Claude Code refuses the call
+- **The server reads the voice before a learn, for the model's settings.** The core records edits
+  with no reason even when the voice can't be read; through the server, a voice that can't be read
+  refuses the learn
+- **The `mcp` SDK is pinned from 2.3.0, within 2.x.** 2.0 renamed FastMCP to MCPServer and moved the
+  transport settings; the next major may move again. The tests go through the SDK's own in-memory
+  client, so a change there shows in them
+- **A draft fills what the request leaves out.** Live, a request with no branch name and no list of
+  tools drafted brackets for them. That's the model doing as asked; the tool's description now says
+  to give the facts
+
 ## 2026-12-09
 
 - **The gate's margin is a first guess.** Half a word an edit, on average. Live, on the two

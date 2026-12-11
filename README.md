@@ -15,8 +15,8 @@ writes; the model; drafting and rewriting in a voice, as a library; the checks a
 PRELUDE's benchmark, run against the rewrite; and learning's first steps, a person's edits recorded
 as pairs and their reasons read: one-offs set aside, stated rules added, and questions asked where
 an edit is unclear; the evidence for and against each rule code can check; and the words the person
-swaps and cuts, counted and graduated into the rules behind a replay gate. The rest of the learner
-comes in pull requests from here.
+swaps and cuts, counted and graduated into the rules behind a replay gate; and the MCP server,
+the verbs as tools for Claude Code. The rest of the learner comes in pull requests from here.
 
 ## Pairs
 
@@ -294,6 +294,28 @@ fewer than half its words from it, is thrown away, and so is a cut pass that fai
 in. A voice with nothing in it yet skips the pass, and a voice can switch it off with `cut_pass =
 false` under `[writing]` in its `voice.toml`. What the checks find in the text written comes back
 with it. `docs/decisions/0009` says why.
+
+## The MCP Server
+
+The verbs are MCP tools, for Claude Code or any other MCP client: `draft`, `rewrite`, `check`,
+`learn` and `voice`, with `answer` for the questions the learner asks and `consolidate` for
+graduating candidates when the voice's graduation is manual. The server runs over stdio. It starts
+with one or more voice folders, the first of them active; `voice` shows the active voice layer by
+layer, with the questions waiting for an answer, and switches to another by name. Documents are
+named by their path inside the workspace folder, and nothing outside it is read or written. The
+model is Claude through Claude Code on your own login, or the API with `--backend api`, built from
+the active voice's settings on every call.
+
+```sh
+uv run voice-learner-mcp --voice examples/voices/default --workspace ~/notes
+```
+
+Each tool returns its report as text and as structured content: what a draft wrote and what the
+checks still find in it, what a learn recorded and the phrases the voice could ban, the layers of
+the voice. A refusal from the core (a document that exists, a bad tag, a model that's down) comes
+back as the tool's error in the core's words, and the call writes nothing. The SDK is an optional
+extra of the package, `ai-voice-learner[mcp]`, so a library user doesn't install a web stack. In
+the checkout, `uv sync` installs it. `docs/decisions/0021` says why.
 
 ## The Eval
 

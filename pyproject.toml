@@ -21,6 +21,15 @@ classifiers = [
 [project.urls]
 Repository = "https://github.com/jrkosinski/ai-voice-learner"
 
+[project.scripts]
+voice-learner-mcp = "voice_learner.adapters.mcp_server:main"
+
+# The MCP server's SDK brings a web stack with it; a library user installs it only when asked.
+[project.optional-dependencies]
+mcp = [
+    "mcp>=2.3.0",
+]
+
 [build-system]
 requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
@@ -83,6 +92,9 @@ addopts = [
     "--strict-config",
     "--strict-markers",
     "--disable-socket",
+    # asyncio wakes its event loop through a Unix socket pair, which reaches nothing outside the
+    # process; the network stays blocked.
+    "--allow-unix-socket",
 ]
 xfail_strict = true
 filterwarnings = ["error"]
@@ -99,6 +111,7 @@ exclude_also = ["if TYPE_CHECKING:"]
 [dependency-groups]
 dev = [
     "hypothesis>=6.170.23",
+    "mcp>=2.3.0",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
