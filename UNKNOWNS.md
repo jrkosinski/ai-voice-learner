@@ -2,6 +2,21 @@
 
 What's open, newest first, dated.
 
+## 2026-12-11
+
+- **The server's reports have no version.** Their shape is the report dataclasses', published as
+  each tool's output schema; a client that saved one reads it against the shape of the day
+- **Parallel tool calls race the voice switch.** Tools run on worker threads, and a client may send
+  several calls in one turn: a `voice` switch in the same batch as a draft leaves which voice
+  drafted to the scheduler. The tool's description asks for a turn of its own; a voice argument on
+  every tool would settle it, at the cost of naming the voice on every call
+- **The `mcp` SDK is pinned from 2.3.0, within 2.x.** 2.0 renamed FastMCP to MCPServer and moved the
+  transport settings; the next major may move again. The tests go through the SDK's own in-memory
+  client, so a change there shows in them
+- **A draft fills what the request leaves out.** Live, a request with no branch name and no list of
+  tools drafted brackets for them. That's the model doing as asked; the tool's description now says
+  to give the facts
+
 ## 2026-12-09
 
 - **The gate's margin is a first guess.** Half a word an edit, on average. Live, on the two

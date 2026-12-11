@@ -52,6 +52,9 @@ its GitHub release notes.
 - Graduation: `consolidate` checks each candidate with the replay gate and writes the ones it lets
   through into the rules, recording every graduation, veto and removal in `graduations.jsonl`. Manual
   or automatic after every learn, and the gate's size, set in `voice.toml`
+- The MCP server, `voice-learner-mcp`: the verbs as tools over stdio for Claude Code or any MCP
+  client, with `answer` for the learner's questions and `consolidate` for manual graduation; one or
+  more voices, switched by name; the `mcp` SDK as the package's `mcp` extra
 
 ## [0.0.1] - 2026-12-05
 
