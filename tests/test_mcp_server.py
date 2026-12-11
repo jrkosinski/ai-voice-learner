@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import tomllib
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -19,6 +21,8 @@ from voice_learner.adapters.claude_code import ClaudeCodeModel
 from voice_learner.adapters.mcp_server import BACKENDS, Serving, build, main, parse
 from voice_learner.adapters.workspace_folder import FolderWorkspace
 from voice_learner.core.baselines import Baseline, Kind
+from voice_learner.core.documents import VoiceFormatError
+from voice_learner.core.graduation import Graduation, Outcome
 from voice_learner.core.pairs import Channel, Pair, Reason
 from voice_learner.core.questions import Answer, Question
 from voice_learner.core.voice import Settings
@@ -265,7 +269,7 @@ async def test_learn_records_the_edits_since_the_draft_with_their_reason() -> No
     assert not errored
     assert (report["pairs"], report["added"], report["read_as"]) == (1, 1, "note")
     assert (report["rule"], report["rule_added"], report["questions"]) == (None, False, [])
-    assert report["consolidated"] is None
+    assert (report["removed"], report["consolidated"]) == ([], None)
     recorded = served.store.pairs.items
     assert [(pair.before, pair.after) for pair in recorded] == [
         ("We genuinely ship it.", "We ship it.")
@@ -313,6 +317,75 @@ async def test_learn_reports_the_phrases_the_voice_could_ban() -> None:
     assert report["candidates"] == [
         {"phrase": "utilize", "taken_out": 3, "alternatives": ["use"], "rule": None}
     ]
+
+
+@pytest.mark.anyio
+async def test_learn_and_answer_report_the_graduates_found_taken_out() -> None:
+    gone = Graduation(Outcome.GRADUATED, "utilize", ("use",), "Learned Word Choices", 3, WHEN)
+    served = Served(files={"old.md": "We utilize it.\n", "new.md": "We use it.\n"})
+    served.store.graduations.append([gone])
+    asked = Question("Was that this once?", ("p1",), WHEN)
+    served.store.questions.append([asked])
+    _, report, _ = await served.call("learn", document="new.md", before="old.md")
+    # The record counts the learns that had taken the word out when it was noticed: this one.
+    assert report["removed"] == [
+        {
+            "phrase": "utilize",
+            "taken_out": 1,
+            "alternatives": ["use"],
+            "rule": "Learned Word Choices",
+        }
+    ]
+    assert [g.outcome for g in served.store.graduations.items] == [
+        Outcome.GRADUATED,
+        Outcome.REMOVED,
+    ]
+    _, report, _ = await served.call("answer", question=asked.id, tags=["this-once"])
+    assert report["removed"] == []
+
+
+@pytest.mark.anyio
+async def test_a_call_that_never_asks_the_model_never_builds_one() -> None:
+    # conftest names a Claude Code that isn't there: the real backend can't be built.
+    def unbuildable(given: Settings) -> FakeModel:
+        return BACKENDS["claude-code"](given)  # type: ignore[return-value]
+
+    draft = "## Status\n\nWe genuinely ship it.\n"
+    served = Served(
+        files={
+            "a.md": "## Status\n\nWe ship it.\n",
+            "old.md": "We utilize a.\n",
+            "new.md": "We use a.\n",
+        },
+        baselines=drafted(draft),
+        voices={"mine": FakeVoiceStore(voice_of(RULES, settings=Settings(name="mine", replays=0)))},
+        model=unbuildable,
+    )
+    errored, report, _ = await served.call("learn", document="a.md", tags=["this-once"])
+    assert not errored
+    assert report["pairs"] == 1
+    errored, _, _ = await served.call("consolidate")
+    assert not errored
+    message = await served.refused("learn", document="new.md", before="old.md", reason="plainer")
+    assert "Claude Code" in message
+    assert [pair.after for pair in served.store.pairs.items] == ["We ship it."]
+
+
+@pytest.mark.anyio
+async def test_a_model_that_cant_be_built_from_the_settings_is_refused_where_its_asked() -> None:
+    def refusing(given: Settings) -> FakeModel:
+        raise ValueError(f"effort must be one of low, medium, high, not {given.effort!r}")
+
+    served = Served(
+        files={"old.md": "We utilize a.\n", "new.md": "We use a.\n"},
+        voices={
+            "mine": FakeVoiceStore(voice_of(RULES, settings=Settings(name="mine", effort="x")))
+        },
+        model=refusing,
+    )
+    message = await served.refused("learn", document="new.md", before="old.md", reason="plainer")
+    assert "the model can't be built: effort must be" in message
+    assert served.store.pairs.items == []
 
 
 @pytest.mark.anyio
@@ -432,6 +505,21 @@ async def test_voice_switches_the_voice_every_tool_uses() -> None:
 
 
 @pytest.mark.anyio
+async def test_switching_to_a_voice_that_cant_be_read_keeps_the_voice_in_use() -> None:
+    class Broken(FakeVoiceStore):
+        def load(self) -> Any:
+            raise VoiceFormatError("voice.toml: not valid TOML")
+
+    served = Served(voices={"mine": store(), "broken": Broken()})
+    message = await served.refused("voice", name="broken")
+    assert "not valid TOML" in message
+    assert served.serving.active == "mine"
+    errored, report, _ = await served.call("check", text="Fine.")
+    assert not errored
+    assert report["voice"] == "mine"
+
+
+@pytest.mark.anyio
 async def test_switching_to_a_voice_the_server_doesnt_have_is_refused_and_names_them() -> None:
     served = Served(voices={"mine": store(), "formal": store()})
     message = await served.refused("voice", name="casual")
@@ -500,6 +588,16 @@ def test_main_serves_over_stdio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(MCPServer, "run", run)
     main(["--voice", str(mine)])
     assert runs == [("voice-learner", "stdio")]
+
+
+def test_without_the_sdk_the_server_module_names_the_extra() -> None:
+    # The console script is in every install; the SDK is an extra. The failure says which.
+    script = "import sys; sys.modules['mcp'] = None; import voice_learner.adapters.mcp_server"
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 1
+    assert "pip install 'ai-voice-learner[mcp]'" in result.stderr.splitlines()[-1]
 
 
 def test_the_console_script_starts_the_server() -> None:

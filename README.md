@@ -304,7 +304,7 @@ with one or more voice folders, the first of them active; `voice` shows the acti
 layer, with the questions waiting for an answer, and switches to another by name. Documents are
 named by their path inside the workspace folder, and nothing outside it is read or written. The
 model is Claude through Claude Code on your own login, or the API with `--backend api`, built from
-the active voice's settings on every call.
+the active voice's settings when a call first asks it.
 
 ```sh
 uv run voice-learner-mcp --voice examples/voices/default --workspace ~/notes
@@ -313,7 +313,8 @@ uv run voice-learner-mcp --voice examples/voices/default --workspace ~/notes
 Each tool returns its report as text and as structured content: what a draft wrote and what the
 checks still find in it, what a learn recorded and the phrases the voice could ban, the layers of
 the voice. A refusal from the core (a document that exists, a bad tag, a model that's down) comes
-back as the tool's error in the core's words, and the call writes nothing. The SDK is an optional
+back as the tool's error in the core's words; a refusal before anything is written writes nothing,
+and one after a partial write names what was saved. The SDK is an optional
 extra of the package, `ai-voice-learner[mcp]`, so a library user doesn't install a web stack. In
 the checkout, `uv sync` installs it. `docs/decisions/0021` says why.
 

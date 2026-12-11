@@ -10,13 +10,14 @@ The server is started with one or more voice folders, the first of them active, 
 switches between them by name. The workspace is a folder: documents are named by their path
 inside it, and nothing outside it is read or written. The model is Claude through Claude Code on
 the person's own login (`--backend claude-code`, the default) or through the API (`--backend
-api`), built from the active voice's settings on every call, so a voice that names another model
-gets it. The voice is read before every call, for its settings and its rules; a voice that can't
-be read refuses the call.
+api`), built from the active voice's settings when a call first asks it, so a voice that names
+another model gets it, and a call that never asks the model never builds one. The voice is read
+on every call, never cached: its files are the person's to edit.
 
 A refusal from the core (a document that exists, a bad tag, a model that's down, a voice folder
-that can't be read) comes back as the tool's error, in the core's words, and the call writes
-nothing. Anything else that goes wrong is the SDK's to report. The SDK runs each tool on a worker
+that can't be read) comes back as the tool's error, in the core's words. A refusal before anything
+is written writes nothing; one after a partial write names what was saved, as the core's messages
+do. Anything else that goes wrong is the SDK's to report. The SDK runs each tool on a worker
 thread, and stdout is the protocol's: nothing here prints.
 
 `main` is the `voice-learner-mcp` console script. The `mcp` SDK is an optional extra of the package
@@ -32,8 +33,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
+try:
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+except ModuleNotFoundError as missing:
+    raise ModuleNotFoundError(
+        "the MCP server needs the package's mcp extra: pip install 'ai-voice-learner[mcp]'",
+        name=missing.name,
+    ) from missing
 
 import voice_learner
 from voice_learner.adapters.claude import ClaudeModel
@@ -47,7 +54,7 @@ from voice_learner.core.pairs import Reason
 from voice_learner.core.questions import Answer, Question
 from voice_learner.core.swaps import Candidate
 from voice_learner.core.voice import Settings, Voice
-from voice_learner.ports.model import Model, ModelError, Usage
+from voice_learner.ports.model import Completion, Model, ModelError, ModelRejectedError, Usage
 from voice_learner.ports.voices import VoiceStore
 from voice_learner.ports.workspace import Workspace
 
@@ -67,6 +74,29 @@ BACKENDS: dict[str, Callable[[Settings], Model]] = {
 }
 # What the core refuses with a reason the client should read; anything else is a fault.
 REFUSED = (writing.WritingError, learning.LearningError, ModelError, ValueError, OSError)
+
+
+@dataclass
+class _Lazy:
+    """A model built on its first call, so a call that never asks the model never builds one.
+
+    What goes wrong building it (no Claude Code, a voice that can't be read) is a `ModelError`,
+    as the port has them, raised where the model was asked.
+    """
+
+    build: Callable[[], Model]
+    built: Model | None = None
+
+    def complete(self, *, system: str, prompt: str) -> Completion:
+        """Build the model if this is the first call, then ask it."""
+        if self.built is None:
+            try:
+                self.built = self.build()
+            except ModelError:
+                raise
+            except (ValueError, OSError) as error:
+                raise ModelRejectedError(f"the model can't be built: {error}") from error
+        return self.built.complete(system=system, prompt=prompt)
 
 
 @dataclass
@@ -160,9 +190,10 @@ class LearnReport:
     `pairs` is how many edits it found, and `added` how many the record didn't hold already.
     `read_as` is how the reason was taken, None with no reason. `rule` names a rule the reason
     stated. `questions` are the ones the edits wait on. `candidates` are the phrases taken out often
-    enough to ban. `unchecked` and `uncounted` say why the edits weren't checked against the rules
-    or the evidence counted, when they couldn't be. `consolidated` is what the consolidation after
-    the learn did, with the voice's graduation automatic.
+    enough to ban, and `removed` the graduates found taken out of the rules. `unchecked` and
+    `uncounted` say why the edits weren't checked against the rules or the evidence counted, when
+    they couldn't be. `consolidated` is what the consolidation after the learn did, with the
+    voice's graduation automatic.
     """
 
     pairs: int
@@ -172,6 +203,7 @@ class LearnReport:
     rule_added: bool
     questions: tuple[Asked, ...]
     candidates: tuple[Phrase, ...]
+    removed: tuple[Phrase, ...]
     unchecked: str | None
     uncounted: str | None
     consolidated: ConsolidateReport | None
@@ -191,6 +223,7 @@ class AnswerReport:
     rule: str | None
     rule_added: bool
     candidates: tuple[Phrase, ...]
+    removed: tuple[Phrase, ...]
     uncounted: str | None
     usage: Usage
 
@@ -283,6 +316,7 @@ def _learned(learned: learning.Learned) -> LearnReport:
         learned.rule_added,
         _asked(learned.questions),
         _phrases(learned.candidates),
+        _graduates(learned.removed),
         learned.unchecked,
         learned.uncounted,
         _consolidated(learned.consolidated) if learned.consolidated is not None else None,
@@ -320,6 +354,10 @@ def build(serving: Serving) -> MCPServer:
 
     def model_for(voice: Voice) -> Model:
         return serving.model(voice.settings)
+
+    def model_later(kept: VoiceStore) -> Model:
+        """The model for a call that may never ask it, built from the voice when it's asked."""
+        return _Lazy(lambda: serving.model(kept.load().settings))
 
     @server.tool()
     @_refusing
@@ -398,7 +436,7 @@ def build(serving: Serving) -> MCPServer:
         """
         kept = store()
         given = _reason(reason, tags)
-        model = model_for(kept.load())
+        model = model_later(kept)
         now = serving.now()
         if before is None:
             learned = learning.learn_from_file(
@@ -437,7 +475,7 @@ def build(serving: Serving) -> MCPServer:
             raise ValueError("an answer needs a reason: words, tags or both")
         kept = store()
         answered = learning.answer_question(
-            question, given, store=kept, now=serving.now(), model=model_for(kept.load())
+            question, given, store=kept, now=serving.now(), model=model_later(kept)
         )
         return AnswerReport(
             answered.answer.question,
@@ -445,6 +483,7 @@ def build(serving: Serving) -> MCPServer:
             answered.rule,
             answered.rule_added,
             _phrases(answered.candidates),
+            _graduates(answered.removed),
             answered.uncounted,
             answered.usage,
         )
@@ -459,7 +498,7 @@ def build(serving: Serving) -> MCPServer:
         voice's graduation is manual; with it automatic, every learn does this.
         """
         kept = store()
-        done = learning.consolidate(kept, now=serving.now(), model=model_for(kept.load()))
+        done = learning.consolidate(kept, now=serving.now(), model=model_later(kept))
         return _consolidated(done)
 
     @server.tool()
@@ -467,21 +506,22 @@ def build(serving: Serving) -> MCPServer:
     def voice(name: str | None = None) -> VoiceReport:
         """Show the active voice, layer by layer, with the questions waiting for an answer.
 
-        With `name`, switch to that voice first; every tool then works in it. The report names
-        every voice the server has.
+        With `name`, switch to that voice first; every tool then works in it. Switch in a call of
+        its own: a tool called in the same batch may run before or after the switch. The report
+        names every voice the server has.
         """
-        if name is not None:
-            if name not in serving.voices:
-                voices = ", ".join(sorted(serving.voices))
-                raise ValueError(f"no voice named {name!r}; the voices are {voices}")
-            serving.active = name
-        kept = store()
+        if name is not None and name not in serving.voices:
+            voices = ", ".join(sorted(serving.voices))
+            raise ValueError(f"no voice named {name!r}; the voices are {voices}")
+        kept = serving.voices[name] if name is not None else store()
         loaded = kept.load()
+        if name is not None:
+            serving.active = name
         entries = kept.questions.read()
         answered = {entry.question for entry in entries if isinstance(entry, Answer)}
         waiting = [e for e in entries if isinstance(e, Question) and e.id not in answered]
         return VoiceReport(
-            serving.active,
+            loaded.settings.name if name is None else name,
             tuple(serving.voices),
             loaded.settings,
             tuple(

@@ -6,14 +6,10 @@ What's open, newest first, dated.
 
 - **The server's reports have no version.** Their shape is the report dataclasses', published as
   each tool's output schema; a client that saved one reads it against the shape of the day
-- **Two clients would share the active voice.** The server holds one, and `voice` switches it for
-  every tool. Claude Code starts a server per project, so one client today
-- **`learn` and `consolidate` build a model they may not ask.** A reason of one-off tags alone, or
-  a gate at 0 replays, never calls it, yet the model is built from the voice's settings first, and
-  a missing Claude Code refuses the call
-- **The server reads the voice before a learn, for the model's settings.** The core records edits
-  with no reason even when the voice can't be read; through the server, a voice that can't be read
-  refuses the learn
+- **Parallel tool calls race the voice switch.** Tools run on worker threads, and a client may send
+  several calls in one turn: a `voice` switch in the same batch as a draft leaves which voice
+  drafted to the scheduler. The tool's description asks for a turn of its own; a voice argument on
+  every tool would settle it, at the cost of naming the voice on every call
 - **The `mcp` SDK is pinned from 2.3.0, within 2.x.** 2.0 renamed FastMCP to MCPServer and moved the
   transport settings; the next major may move again. The tests go through the SDK's own in-memory
   client, so a change there shows in them
