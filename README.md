@@ -318,6 +318,41 @@ and one after a partial write names what was saved. The SDK is an optional
 extra of the package, `ai-voice-learner[mcp]`, so a library user doesn't install a web stack. In
 the checkout, `uv sync` installs it. `docs/decisions/0021` says why.
 
+### Claude Code
+
+Claude Code starts the server itself. In the project you write in, with the checkout and your
+voice folder at their full paths:
+
+```sh
+claude mcp add voice-learner -- uv run --project /path/to/ai-voice-learner voice-learner-mcp \
+    --voice /path/to/my-voice --workspace .
+```
+
+The workspace is `.`: Claude Code starts the server in the folder it runs in, so documents are
+named by their path in the project. That line writes the server into your own Claude Code config
+for this project. With `--scope project` it goes into a `.mcp.json` in the project instead, shared
+through git, which Claude Code asks you to approve the first time it starts there; with `--scope
+user` it serves every project. The file reads:
+
+```json
+{
+  "mcpServers": {
+    "voice-learner": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run", "--project", "/path/to/ai-voice-learner", "voice-learner-mcp",
+        "--voice", "/path/to/my-voice",
+        "--workspace", "."
+      ]
+    }
+  }
+}
+```
+
+`claude mcp list` shows whether it connected. Once a release carries the server,
+`uvx --from 'ai-voice-learner[mcp]' voice-learner-mcp` takes the place of `uv run --project`.
+
 ## The Eval
 
 The proof is a measured eval: how much less a person edits a draft rewritten in their voice. The

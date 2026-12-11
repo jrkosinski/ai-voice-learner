@@ -56,5 +56,8 @@ client, on the fakes, and pytest's socket block now allows Unix sockets.
   a switch and a draft sent in one batch race over which voice drafts (`UNKNOWNS.md`)
 - `slots=True` keeps a dataclass out of the SDK's schema builder, which reads the slot descriptors
   as defaults; the reports are frozen without slots
+- Claude Code starts a stdio server in the folder it runs in, so `--workspace .` in its config is
+  the project. Checked on 11 December 2026 with `claude -p` against a `.mcp.json`: Claude Code
+  started the server and `check` read a file named by its path in the project
 - The SDK is at 2.x and renamed its API at 2.0; the pin is `>=2.3.0`, within the lock's bounds, and
   the next major is a change to review
