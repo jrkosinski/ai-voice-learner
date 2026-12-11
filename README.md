@@ -320,8 +320,9 @@ the checkout, `uv sync` installs it. `docs/decisions/0021` says why.
 
 ### Claude Code
 
-Claude Code starts the server itself. In the project you write in, with the checkout and your
-voice folder at their full paths:
+Claude Code starts the server itself. Run `uv sync` in the checkout first, so the first start
+answers Claude Code before it gives up on the handshake. Then, in the project you write in, with
+the checkout and your voice folder at their full paths:
 
 ```sh
 claude mcp add voice-learner -- uv run --project /path/to/ai-voice-learner voice-learner-mcp \
@@ -330,9 +331,11 @@ claude mcp add voice-learner -- uv run --project /path/to/ai-voice-learner voice
 
 The workspace is `.`: Claude Code starts the server in the folder it runs in, so documents are
 named by their path in the project. That line writes the server into your own Claude Code config
-for this project. With `--scope project` it goes into a `.mcp.json` in the project instead, shared
-through git, which Claude Code asks you to approve the first time it starts there; with `--scope
-user` it serves every project. The file reads:
+for this project, which is where paths from your machine belong. With `--scope user` it serves
+every project you open. With `--scope project` it goes into a `.mcp.json` in the project, shared
+through git and approved by each person the first time Claude Code starts there; that fits only
+when the paths hold on every machine, or are written as `${VAR}` expansions, which `.mcp.json`
+resolves from the environment. The file reads:
 
 ```json
 {
@@ -350,7 +353,9 @@ user` it serves every project. The file reads:
 }
 ```
 
-`claude mcp list` shows whether it connected. Once a release carries the server,
+`claude mcp list` shows whether it connected. A server that fails to start with no more said is
+usually `uv` missing from the PATH Claude Code was started with, an IDE's most of all: give the
+full path `which uv` prints as the command. Once a release carries the server,
 `uvx --from 'ai-voice-learner[mcp]' voice-learner-mcp` takes the place of `uv run --project`.
 
 ## The Eval
