@@ -72,11 +72,58 @@ def test_a_line_that_isnt_a_trial_is_refused_by_line(
     assert "line 2" in capsys.readouterr().err
 
 
-def test_the_date_defaults_to_today(tmp_path: Path) -> None:
+def test_the_date_is_the_run_folders_when_it_has_one(tmp_path: Path) -> None:
+    run = tmp_path / "2026-12-12T11-54-01Z"
+    run.mkdir()
+    trials = write_trials(run / "trials.jsonl", TRIALS)
+    assert chart.main(["--trials", str(trials), "--out", str(tmp_path / "c")]) == 0
+    assert "Measured 12 December 2026." in (tmp_path / "c-light.svg").read_text()
+
+
+def test_the_date_is_the_files_last_change_otherwise(tmp_path: Path) -> None:
+    import os
+    from datetime import UTC, datetime
+
+    trials = write_trials(tmp_path / "trials.jsonl", TRIALS)
+    when = datetime(2026, 11, 3, 12, 0, tzinfo=UTC).timestamp()
+    os.utime(trials, (when, when))
+    assert chart.main(["--trials", str(trials), "--out", str(tmp_path / "c")]) == 0
+    assert "Measured 3 November 2026." in (tmp_path / "c-light.svg").read_text()
+
+
+def test_a_line_of_json_that_isnt_an_object_is_refused_by_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    odd = tmp_path / "odd.jsonl"
+    odd.write_text(TRIALS[0].to_json() + "\n[1, 2]\nnull\n")
+    assert chart.main(["--trials", str(odd), "--out", str(tmp_path / "c")]) == 1
+    assert "line 2: not a trial" in capsys.readouterr().err
+
+
+def test_an_out_spelled_as_a_file_or_a_folder_lands_where_it_was_meant(tmp_path: Path) -> None:
+    trials = write_trials(tmp_path / "trials.jsonl", TRIALS)
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    assert chart.main(["--trials", str(trials), "--out", str(folder)]) == 0
+    assert (folder / "past-edits-light.svg").exists()
+    assert chart.main(["--trials", str(trials), "--out", str(tmp_path / "x" / "cost.svg")]) == 0
+    assert (tmp_path / "x" / "cost-light.svg").exists()
+    assert not (tmp_path / "x" / "cost.svg-light.svg").exists()
+
+
+def test_the_output_gives_the_alt_text_and_the_counts_to_paste(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     trials = write_trials(tmp_path / "trials.jsonl", TRIALS)
     assert chart.main(["--trials", str(trials), "--out", str(tmp_path / "c")]) == 0
-    text = (tmp_path / "c-light.svg").read_text()
-    assert " 20" in text
+    said = capsys.readouterr().out
+    assert "the voice cost less than the cold draft on 2 of 2; the samples cost more on 1 of 2" in (
+        said
+    )
+    assert (
+        'alt="Edit cost on 2 held-out pairs, mean tokens: 12.0 for the cold draft, 7.0 in the '
+        'voice, 13.0 after samples"' in said
+    )
 
 
 def test_a_trials_usage_doesnt_matter_to_the_chart(tmp_path: Path) -> None:

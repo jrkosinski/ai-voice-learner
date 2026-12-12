@@ -1,6 +1,6 @@
 # One Request, Drafted Cold and in the Voice
 
-Drafted 12 December 2026: cold by `claude-opus-5-5`, with no system prompt, and in the voice at `examples/voices/default` by `claude-opus-5-5`, through the package's `draft_into`.
+Drafted 12 December 2026: cold by `claude-opus-5-5`, with an empty system prompt, and in the voice at `examples/voices/default` by `claude-opus-5-5`, through the package's `draft_into`.
 
 ## The Request
 

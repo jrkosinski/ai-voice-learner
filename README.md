@@ -10,8 +10,8 @@ turns the patterns that hold up into rules the next draft follows.
 ## The Numbers So Far
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/past-edits-dark.svg">
-  <img alt="Edit cost on 14 held-out pairs, mean tokens: 11.8 for the cold draft, 8.6 in the voice, 13.5 after samples" src="docs/past-edits-light.svg" width="640">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jrkosinski/ai-voice-learner/main/docs/past-edits-dark.svg">
+  <img alt="Edit cost on 14 held-out pairs, mean tokens: 11.8 for the cold draft, 8.6 in the voice, 13.5 after samples" src="https://raw.githubusercontent.com/jrkosinski/ai-voice-learner/main/docs/past-edits-light.svg" width="640">
 </picture>
 
 The owner's own corrections, held out from the edits the voice was learned from: how many tokens
@@ -22,8 +22,9 @@ number, dated, with its settings and its caveats, and CIPHER's published numbers
 
 ## An Example
 
-One request, drafted by Claude Opus 5.5 cold and then in the example voice, the owner's, through
-the package's `draft_into`; both as they came, on 12 December 2026 (`docs/example.md`).
+One request, drafted by Claude Opus 5.5 cold, with an empty system prompt, and then in the example
+voice, the owner's, through the package's `draft_into`; both as they came, on 12 December 2026
+(`docs/example.md`).
 
 > Write a short proposal to the team, around 150 words, to replace the Monday status meeting with a written update that everyone posts by 10am. Make the case, and say what changes for people from next week.
 

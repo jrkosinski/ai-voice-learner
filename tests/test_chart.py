@@ -88,3 +88,8 @@ def test_a_value_is_shown_with_one_decimal() -> None:
     text = svg([Bar("A", 3.0), Bar("B", 12.25)], title="t", subtitle="s", mode="light")
     assert ">3.0<" in text
     assert ">12.2<" in text or ">12.3<" in text
+
+
+def test_a_negative_value_is_refused() -> None:
+    with pytest.raises(ValueError, match="negative"):
+        svg([Bar("Down", -2.0), Bar("Up", 3.0)], title="t", subtitle="s", mode="light")

@@ -1,7 +1,7 @@
 """The README's example: one request drafted cold, and drafted in a voice, side by side.
 
 The cold draft is the model's answer to the request as it stands, with the same closing line the
-package's drafts ask for, and no system prompt. The draft in the voice is `draft_into`, the
+package's drafts ask for, and an empty system prompt. The draft in the voice is `draft_into`, the
 package's own verb, cut pass and all, into a document in memory.
 """
 
@@ -60,8 +60,8 @@ def markdown(done: Example, *, voice: str, when: datetime) -> str:
     quoted = "\n".join(f"> {line}".rstrip() for line in done.request.splitlines())
     return (
         "# One Request, Drafted Cold and in the Voice\n\n"
-        f"Drafted {when.day} {when:%B %Y}: cold by `{done.cold_model}`, with no system prompt, and "
-        f"in the voice at `{voice}` by `{done.voice_model}`, through the package's "
+        f"Drafted {when.day} {when:%B %Y}: cold by `{done.cold_model}`, with an empty system "
+        f"prompt, and in the voice at `{voice}` by `{done.voice_model}`, through the package's "
         "`draft_into`.\n\n"
         f"## The Request\n\n{quoted}\n\n"
         f"## Cold\n\n{done.cold}\n\n"

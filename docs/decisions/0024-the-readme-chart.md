@@ -14,8 +14,8 @@ the owner's choices.
   three are one series, bars 20px thick with a 4px rounded data end and a square baseline end,
   every bar labelled with its name and value in the text inks, a hairline baseline, no legend and
   no gridlines, a transparent background
-- `eval/draft_example.py` drafts one request cold, the model's answer with no system prompt and
-  the package's closing line, and in a voice through `draft_into`; `voice_eval.example` holds the
+- `eval/draft_example.py` drafts one request cold, the model's answer with an empty system prompt
+  and the package's closing line, and in a voice through `draft_into`; `voice_eval.example` holds the
   logic and the Markdown. The README quotes both drafts as they came, and `docs/example.md` keeps
   them with the request and the models
 - The evals' backends, a model by name and a voice's model from its settings, live in

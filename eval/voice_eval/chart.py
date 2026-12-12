@@ -42,6 +42,8 @@ def svg(bars: Sequence[Bar], *, title: str, subtitle: str, mode: str) -> str:
     """The bars as an SVG document, longest bar filling the plot."""
     if mode not in INKS:
         raise ValueError("mode must be light or dark")
+    if any(bar.value < 0 for bar in bars):
+        raise ValueError("a bar can't be negative")
     longest = max((bar.value for bar in bars), default=0.0)
     if longest <= 0:
         raise ValueError("nothing to draw: no bar has a value above zero")

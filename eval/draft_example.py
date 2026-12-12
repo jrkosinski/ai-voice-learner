@@ -1,10 +1,11 @@
 r"""Draft one request cold and in a voice, for the README's example.
 
-    uv run python eval/draft_example.py --voice examples/voices/default \\
-        --request "A note to the team: the release moves from Friday to Wednesday." \\
-        --out docs/example.md
+    uv run python eval/draft_example.py --voice examples/voices/default --out docs/example.md \\
+        --request "Write a short proposal to the team, around 150 words, to replace the Monday \\
+    status meeting with a written update that everyone posts by 10am. Make the case, and say \\
+    what changes for people from next week."
 
-The cold draft comes from `--model` (Claude Opus 5.5 unless named) with no system prompt; the
+The cold draft comes from `--model` (Claude Opus 5.5 unless named) with an empty system prompt; the
 draft in the voice from the model the voice's settings name, through `draft_into`, cut pass and
 all. Both go into `--out` as Markdown with the request and the models. The models run on the
 subscription through Claude Code, or on an API key with `--backend api`. Exits 1 when the voice
