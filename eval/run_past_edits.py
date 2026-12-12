@@ -4,8 +4,9 @@
 
 The set is the one `eval/mine_edits.py` writes: `train.jsonl`, the edits mined from a repo's
 history, and `test.jsonl`, the curated pairs held out. The voice starts from the rules of the folder
-`--rules` names, with the set's training pairs learned in and consolidated, and the model judges
-nothing in it: the run pays for the replay gate and the rewrites alone. Each held-out pair is then
+`--rules` names, with the set's training pairs learned in and consolidated once, by hand, when
+every pair is in; the model judges nothing in it: the run pays for the replay gate and the rewrites
+alone. Each held-out pair is then
 scored cold, in that voice and after samples of the writer's own revisions; `eval/README.md` says
 what each number means and what the measure leaves out.
 
@@ -93,6 +94,8 @@ def main(argv: list[str], *, voice_model: Callable[[Settings], Model] | None = N
         rules = VoiceFolder(args.rules).load()
         train = JsonlPairLog(folder / TRAIN).read()
         test = JsonlPairLog(folder / TEST).read()
+        # The build consolidates once, with the model, when every pair is in: a voice set to
+        # graduate after each learn would do it with no model and so without the gate.
         settings = Settings(
             name=NAME,
             graduate_after=rules.settings.graduate_after,
@@ -100,7 +103,7 @@ def main(argv: list[str], *, voice_model: Callable[[Settings], Model] | None = N
             effort=rules.settings.effort,
             cut_pass=rules.settings.cut_pass,
             read_reasons=rules.settings.read_reasons,
-            graduation=rules.settings.graduation,
+            graduation="manual",
             replays=rules.settings.replays,
             judgments=0,
         )
@@ -150,6 +153,7 @@ def markdown(
     rows = [
         ("Rules", str(args.rules)),
         ("Training pairs learned", str(built.learned)),
+        ("Waiting on a question", str(built.questioned)),
         ("Graduated", ", ".join(built.graduated) or "none"),
         ("Vetoed", ", ".join(built.vetoed) or "none"),
         ("Candidates left", str(built.candidates)),

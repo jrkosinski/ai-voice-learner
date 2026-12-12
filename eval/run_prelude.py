@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import itertools
 import sys
 import zipfile
 from collections import Counter
@@ -129,7 +130,6 @@ def main(
                 voice = VoiceFolder(args.voice).load()
                 agent = InVoice(cold, voice_model(voice.settings), voice)
             if args.learn:
-                args.learn.mkdir(parents=True)
                 agent = Learning(cold, voice_model(LEARNING), voices(args.learn))
             user = SimulatedUser(model_for(args.user_model), task)
             summary_file = (
@@ -172,14 +172,22 @@ def main(
 def voices(folder: Path) -> Callable[[str], VoiceStore]:
     """A voice folder per user under `folder`, made empty with the learning agent's settings.
 
-    A source's name can hold a slash, as a Hugging Face data set's does; the folder's name has a
-    dash there, and the voice keeps the name.
+    The folder is made with the first user's, after the run has started, and a run that fails to
+    start leaves nothing. A source's name can hold a slash, as a Hugging Face data set's does; the
+    folder's name has a dash there, a number after it when another user's name reads the same, and
+    the voice keeps the name.
     """
+    named: dict[str, str] = {}
 
     def store_for(user: str) -> VoiceStore:
-        path = folder / user.replace("/", "-")
+        name = user.replace("/", "-")
+        for number in itertools.count(2):
+            if named.setdefault(name, user) == user:
+                break
+            name = f"{user.replace('/', '-')}-{number}"
+        path = folder / name
         if not path.exists():
-            path.mkdir()
+            path.mkdir(parents=True)
             (path / SETTINGS).write_text(toml(replace(LEARNING, name=user)), encoding="utf-8")
         return VoiceFolder(path)
 

@@ -190,3 +190,21 @@ def test_the_subscription_is_the_default_backend(
         == 0
     )
     assert len(asked) == 1
+
+
+def test_the_built_voice_consolidates_once_whatever_the_rules_say(tmp_path: Path) -> None:
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    (rules / "WritingStyle.md").write_text(
+        '## 1. Plain\n\n```voice\n[[banned]]\nword = "leverage"\n```\n'
+    )
+    (rules / "voice.toml").write_text(
+        'name = "r"\n\n[learning]\ngraduation = "automatic"\nreplays = 0\n'
+    )
+    folder = make_set(tmp_path / "set")
+    out = tmp_path / "out"
+    assert main(["--rules", str(rules), "--set", str(folder), "--out", str(out)]) == 0
+    assert VoiceFolder(out / "voice").load().settings.graduation == "manual"
+    summary = (out / "summary.md").read_text()
+    assert "| Graduated | utilize |" in summary
+    assert "| Waiting on a question | 0 |" in summary

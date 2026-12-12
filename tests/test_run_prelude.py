@@ -15,6 +15,7 @@ from voice_eval.prelude.agents import LEARNING
 from voice_eval.prelude.sources import Source
 from voice_learner.adapters.claude import DEFAULT_MODEL, ClaudeModel
 from voice_learner.adapters.claude_code import ClaudeCodeModel
+from voice_learner.adapters.voice_folder import VoiceFolder
 from voice_learner.core.voice import parse_settings
 from voice_learner.ports.model import Model, ModelRejectedError, ModelUnavailableError
 
@@ -511,3 +512,29 @@ def test_learning_and_a_voice_dont_go_together(
         main(["--task", "email", "--out", "r.jsonl", "--samples", "--learn", str(tmp_path / "v")])
     assert stopped.value.code == 2
     assert "not allowed with" in capsys.readouterr().err
+
+
+def test_a_learning_run_that_cant_start_leaves_no_voices_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    voices = tmp_path / "voices"
+    args = ["--task", "email", "--count", "1", "--out", str(tmp_path / "r.jsonl")]
+    assert main([*args, "--learn", str(voices)]) == 1
+    assert not voices.exists()
+    assert capsys.readouterr().err
+
+
+def test_two_users_whose_names_read_the_same_as_folders_get_folders_of_their_own(
+    tmp_path: Path,
+) -> None:
+    store_for = run_prelude.voices(tmp_path / "voices")
+    first = store_for("a/b")
+    second = store_for("a-b")
+    third = store_for("a/b")
+    assert isinstance(first, VoiceFolder)
+    assert isinstance(second, VoiceFolder)
+    assert isinstance(third, VoiceFolder)
+    assert first.path != second.path
+    assert first.path == third.path
+    assert first.load().settings.name == "a/b"
+    assert second.load().settings.name == "a-b"

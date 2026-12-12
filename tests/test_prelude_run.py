@@ -223,3 +223,19 @@ def test_a_model_failing_in_a_learn_is_recorded_the_same_way() -> None:
     assert [record.learning for record in records] == ["refused", "refused", "refused"]
     assert records[0].error is None
     assert records[0].writer == Usage(output_tokens=5)
+
+
+def test_learn_failures_in_a_row_stop_the_run_too() -> None:
+    @dataclass
+    class Failing(Agent):
+        def learn(self, _message: Message, _before: str, _after: str) -> Usage:
+            """Fail every learn."""
+            raise LearningError("the pairs can't be recorded: No space")
+
+    many = [
+        Message(source="imdb", preference="question answering style", article=f"Review {n}.")
+        for n in range(6)
+    ]
+    records = list(run(SUMMARIZATION, many, Failing(), User()))
+    assert len(records) == 3
+    assert all(record.learning is not None for record in records)

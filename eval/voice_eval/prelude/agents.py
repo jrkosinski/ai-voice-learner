@@ -29,7 +29,7 @@ from voice_eval.prelude.failures import UnfinishedError
 from voice_eval.prelude.tasks import SYSTEM, Message, Task
 from voice_eval.rewrites import SAMPLES_KEPT, after_samples, in_voice
 from voice_learner.core.documents import VoiceFormatError
-from voice_learner.core.learning import learn_from_texts
+from voice_learner.core.learning import LearningError, learn_from_texts
 from voice_learner.core.voice import Settings, Voice
 from voice_learner.core.writing import WritingError, system_prompt
 from voice_learner.ports.model import Model, ModelError, Usage
@@ -50,6 +50,9 @@ __all__ = [
 # learns, since a user has few messages, the gate stays on, and the model judges nothing, so
 # that a run pays for the learning alone. The owner's choice, 12 December 2026.
 LEARNING = Settings(name="learning", graduate_after=2, graduation="automatic", judgments=0)
+
+# How the core words a candidate skipped because the gate's model failed, in `Consolidated.skipped`.
+GATE_FAILED = "the replay gate's model failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,11 +198,14 @@ class Learning:
         self.now = now
 
     def answer(self, task: Task, message: Message) -> Answer:
-        """Rewrite the cold answer in the user's voice, once it holds something."""
+        """Rewrite the cold answer in the user's voice, once it holds something.
+
+        A voice that can't be made or read fails the answer, with the cold draft kept.
+        """
         cold = self.cold.answer(task, message)
         try:
             voice = self.store_for(message.source).load()
-        except VoiceFormatError as error:
+        except (VoiceFormatError, OSError) as error:
             raise UnfinishedError(str(error), usage=cold.usage, draft=cold.text) from error
         if not system_prompt(voice):
             return cold
@@ -208,18 +214,33 @@ class Learning:
     def learn(self, message: Message, before: str, after: str) -> Usage:
         """Learn the user's edit into their voice; an edit that changed nothing teaches nothing.
 
-        A learn that fails raises its `LearningError`, with what it used.
+        A learn that fails raises its `LearningError`, with what it used. So does one whose
+        consolidation failed, or whose replay gate lost a candidate to a failing model: the learn
+        kept the pair, and the voice learned nothing from it, which a run has to know.
         """
         if after == before:
             return Usage()
+        try:
+            store = self.store_for(message.source)
+        except OSError as error:
+            raise LearningError(f"the user's voice can't be made: {error}") from error
         learned = learn_from_texts(
             before,
             after,
-            store=self.store_for(message.source),
+            store=store,
             now=self.now(),
             context={"source": message.source},
             model=self.model,
         )
+        problems = [learned.unconsolidated] if learned.unconsolidated is not None else []
+        if learned.consolidated is not None:
+            problems += [
+                f"{phrase}: {why}"
+                for phrase, why in learned.consolidated.skipped
+                if why.startswith(GATE_FAILED)
+            ]
+        if problems:
+            raise LearningError("; ".join(problems), usage=learned.usage)
         return learned.usage
 
 

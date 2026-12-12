@@ -220,6 +220,15 @@ def test_a_built_voice_describes_itself() -> None:
     built = Built(
         learned=92, graduated=("utilize",), vetoed=("leverage",), candidates=1, usage=Usage()
     )
-    assert "92 pairs learned; graduated: utilize; vetoed: leverage; 1 candidate left" in describe(
-        built
+    assert describe(built) == (
+        "92 pairs learned, 0 waiting on a question; graduated: utilize; vetoed: leverage; "
+        "1 candidate left"
     )
+
+
+def test_a_pair_set_aside_behind_a_question_is_counted_as_waiting() -> None:
+    store = FakeVoiceStore(voice=voice_of(BANNED, settings=Settings(name="mine", replays=0)))
+    pairs = [pair("We use it.", "We leverage it.", 1), pair("We utilize a.", "We use a.", 2)]
+    built = build(store, pairs, None, now=WHEN + timedelta(days=1))
+    assert (built.learned, built.questioned) == (2, 1)
+    assert "2 pairs learned, 1 waiting on a question" in describe(built)

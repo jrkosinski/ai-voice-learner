@@ -45,6 +45,10 @@ were the owner's choices.
 - The first past-edits run: over 14 held-out pairs, a mean cost of 11.8 cold, 8.6 in the voice and
   13.5 after samples; the 92 training pairs graduated nothing, so the voice measured is the
   hand-learned rules. `eval/RESULTS.md` has the table and the caveats
+- The past-edits voice is built with graduation manual whatever the rules' settings say: the build
+  consolidates once, with the model, when every pair is in. A learn that fails, or whose gate lost
+  a candidate to a failing model, fails the PRELUDE learner's message, and learn failures count
+  toward the run's stop as answers' do
 - The held-out version answers the cold draft, not the rewrite: the measure charges a rewrite for
   every change the writer would have left, and is conservative for the voice and the samples alike
 - `Record` has a `learning` field and `Summary` an `unlearned` count; an agent's `learn` returns

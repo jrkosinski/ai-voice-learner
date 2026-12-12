@@ -13,6 +13,7 @@ rewrites ran on Claude Opus 5.5 at medium effort, through Claude Code on the sub
 | | |
 |---|---|
 | Training pairs learned | 92 |
+| Waiting on a question | 3 |
 | Graduated | none |
 | Vetoed | none |
 | Candidates left | 0 |
@@ -46,7 +47,8 @@ cost less on 4, the same on 2 and more on 8. The medians: 11 cold, 8 in the voic
 What to read into it, and what not to:
 
 - The training pairs changed the voice not at all: no word was swapped or cut often enough, across
-  92 pairs of paragraph edits, to come up for graduation at the example voice's threshold. The
+  the 89 paragraph edits the learner could count (3 wait behind a question the run never answers,
+  each an edit that breaks a rule), to come up for graduation at the example voice's threshold. The
   voice measured is the example voice's rules as they ship, which the owner learned by hand from
   these same edits over the months. The number says what those rules save on the owner's own
   curated corrections; it says nothing yet about what the learner learns from them

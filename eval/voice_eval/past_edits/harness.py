@@ -41,6 +41,8 @@ from voice_learner.ports.voices import VoiceStore
 class Built:
     """What building the voice did: the pairs it took in, what graduated, what the gate vetoed.
 
+    `questioned` counts the pairs set aside behind a question the learner asked, an edit that
+    breaks a rule, which count toward nothing until it's answered, and nothing answers it here.
     `candidates` counts the patterns still waiting after the consolidation, `problems` says why a
     candidate was skipped, the gate's model failing among them, and `usage` is the gate's.
     """
@@ -51,6 +53,7 @@ class Built:
     candidates: int
     usage: Usage
     problems: tuple[str, ...] = ()
+    questioned: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,11 +113,13 @@ def build(store: VoiceStore, pairs: Iterable[Pair], model: Model | None, *, now:
     the voice. The gate's model failing skips the candidate, and is reported as a problem.
     """
     learned = 0
+    questioned: set[str] = set()
     for pair in sorted(pairs, key=lambda pair: pair.recorded_at):
         done = learn_from_texts(
             pair.before, pair.after, store=store, now=pair.recorded_at, context=pair.context
         )
         learned += done.added
+        questioned.update(key for question in done.questions for key in question.pairs)
     consolidated = consolidate(store, now=now, model=model)
     return Built(
         learned,
@@ -123,6 +128,7 @@ def build(store: VoiceStore, pairs: Iterable[Pair], model: Model | None, *, now:
         len(consolidated.candidates),
         consolidated.usage,
         tuple(f"{phrase}: {why}" for phrase, why in consolidated.skipped),
+        len(questioned),
     )
 
 
@@ -185,8 +191,8 @@ def describe(what: Built | Summary) -> str:
     if isinstance(what, Built):
         left = f"{what.candidates} candidate{'' if what.candidates == 1 else 's'} left"
         return (
-            f"{what.learned} pairs learned; graduated: {_listed(what.graduated)}; "
-            f"vetoed: {_listed(what.vetoed)}; {left}"
+            f"{what.learned} pairs learned, {what.questioned} waiting on a question; graduated: "
+            f"{_listed(what.graduated)}; vetoed: {_listed(what.vetoed)}; {left}"
         )
     means = (
         "no mean cost"

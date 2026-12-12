@@ -5,7 +5,8 @@ and the run goes on; it counts as failed, and the mean cost leaves it out. PRELU
 failing call until it worked. After `STOP_AFTER` failures in a row the run stops: a failure that
 keeps coming back, a wrong model name or an outage, would be paid for again on every message. A
 learn that fails after the edit is recorded on the message, which keeps its cost: the user's edit
-was made and measured, whatever the agent made of it.
+was made and measured, whatever the agent made of it. It counts toward the stop all the same; a
+learner that fails on every message is the same outage.
 """
 
 from __future__ import annotations
@@ -102,7 +103,8 @@ def run(task: Task, messages: Iterable[Message], agent: Agent, user: Editor) -> 
     for index, message in enumerate(messages):
         record = _message(task, index, message, agent, user)
         yield record
-        in_a_row = in_a_row + 1 if record.error is not None else 0
+        failed = record.error is not None or record.learning is not None
+        in_a_row = in_a_row + 1 if failed else 0
         if in_a_row == STOP_AFTER:
             return
 

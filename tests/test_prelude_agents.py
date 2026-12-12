@@ -16,7 +16,7 @@ from voice_learner.core.learning import LearningError
 from voice_learner.core.pairs import Pair
 from voice_learner.core.voice import Settings, Voice
 from voice_learner.core.writing import rewrite_prompt, system_prompt
-from voice_learner.ports.model import Completion, ModelCutOffError, Usage
+from voice_learner.ports.model import Completion, ModelCutOffError, ModelRefusedError, Usage
 
 WHEN = datetime(2026, 12, 5, 9, 30, tzinfo=UTC)
 MESSAGE = Message(source="wikipedia", preference="bullet points", article="The article.")
@@ -320,3 +320,57 @@ def test_the_other_agents_learn_for_nothing() -> None:
     assert Cold(model).learn(MESSAGE, "Before.", "After.") == Usage()
     assert InVoice(Cold(model), model, make_voice()).learn(MESSAGE, "B.", "A.") == Usage()
     assert Samples(Cold(model), model).learn(MESSAGE, "B.", "A.") == Usage()
+
+
+def refusing() -> FakeModel:
+    def refuse(_system: str, _prompt: str) -> str:
+        raise ModelRefusedError("refused", usage=Usage(output_tokens=2))
+
+    return FakeModel(answers=refuse)
+
+
+def test_a_gate_whose_model_fails_fails_the_learn_with_what_it_used() -> None:
+    _, store_for = stores(cut_pass=True)
+    agent = Learning(Cold(FakeModel()), refusing(), store_for, now=ticking())
+    agent.learn(MESSAGE, "We utilize 0.", "We use 0.")
+    with pytest.raises(LearningError, match="replay gate's model failed: refused") as failed:
+        agent.learn(MESSAGE, "We utilize 1.", "We use 1.")
+    assert failed.value.usage == Usage(output_tokens=2)
+
+
+def test_a_consolidation_that_fails_fails_the_learn() -> None:
+    made, store_for = stores()
+    agent = Learning(Cold(FakeModel()), FakeModel(), store_for, now=ticking())
+    agent.learn(MESSAGE, "We utilize 0.", "We use 0.")
+    made["wikipedia"].fail_save = PermissionError(13, "Permission denied", "WritingStyle.md")
+    with pytest.raises(LearningError, match="Permission denied"):
+        agent.learn(MESSAGE, "We utilize 1.", "We use 1.")
+    assert len(made["wikipedia"].pairs.items) == 2
+
+
+def test_a_candidate_skipped_for_another_reason_isnt_a_failure() -> None:
+    made, store_for = stores()
+    agent = Learning(Cold(FakeModel()), FakeModel(), store_for, now=ticking())
+    made["wikipedia"] = FakeVoiceStore(
+        voice=Voice(
+            replace(LEARNING, name="wikipedia", cut_pass=False),
+            parse_rules('## 1. Plain\n\n```voice\n[[banned]]\npattern = "utilize"\n```\n'),
+            parse_essence(""),
+            "",
+        )
+    )
+    for number in range(LEARNING.graduate_after):
+        assert agent.learn(MESSAGE, f"We utilize {number}.", f"We use {number}.") == Usage()
+
+
+def test_a_voice_that_cant_be_made_fails_the_answer_and_the_learn() -> None:
+    def no_room(_user: str) -> FakeVoiceStore:
+        raise PermissionError(13, "Permission denied", "voices/wikipedia")
+
+    model = Counting(["A cold draft."])
+    agent = Learning(Cold(model), model, no_room)
+    with pytest.raises(UnfinishedError, match="Permission denied") as failed:
+        agent.answer(SUMMARIZATION, MESSAGE)
+    assert failed.value.draft == "A cold draft."
+    with pytest.raises(LearningError, match=r"can't be made.*Permission denied"):
+        agent.learn(MESSAGE, "B.", "A.")
