@@ -31,6 +31,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from mine_edits import default_out
+from voice_eval.backends import BACKENDS, DEFAULT_BACKEND
 from voice_eval.mining.git import inside_work_tree
 from voice_eval.past_edits.harness import (
     Built,
@@ -43,8 +44,7 @@ from voice_eval.past_edits.harness import (
     trials,
 )
 from voice_eval.settings import toml
-from voice_learner.adapters.claude import DEFAULT_MODEL, ClaudeModel
-from voice_learner.adapters.claude_code import ClaudeCodeModel
+from voice_learner.adapters.claude import DEFAULT_MODEL
 from voice_learner.adapters.pair_file import JsonlPairLog
 from voice_learner.adapters.voice_folder import ESSENCE, EXAMPLES, RULES, SETTINGS, VoiceFolder
 from voice_learner.core.documents import VoiceFormatError
@@ -56,12 +56,6 @@ NAME = "past-edits"
 TRAIN = "train.jsonl"
 TEST = "test.jsonl"
 COPIED = (RULES, ESSENCE, EXAMPLES)
-
-# Each backend's model for a voice, from its settings.
-BACKENDS: dict[str, Callable[[Settings], Model]] = {
-    "subscription": lambda settings: ClaudeCodeModel.from_settings(settings),
-    "api": lambda settings: ClaudeModel.from_settings(settings),
-}
 
 
 def main(argv: list[str], *, voice_model: Callable[[Settings], Model] | None = None) -> int:
@@ -75,12 +69,12 @@ def main(argv: list[str], *, voice_model: Callable[[Settings], Model] | None = N
     parser.add_argument(
         "--backend",
         choices=sorted(BACKENDS),
-        default="subscription",
+        default=DEFAULT_BACKEND,
         help="Claude through Claude Code on the subscription, or on an API key (subscription)",
     )
     parser.add_argument("--summary", type=Path, help="a file to add the summary to, as Markdown")
     args = parser.parse_args(argv)
-    voice_model = voice_model or BACKENDS[args.backend]
+    voice_model = voice_model or BACKENDS[args.backend].for_voice
 
     folder: Path = args.set
     if not (folder / TRAIN).is_file() or not (folder / TEST).is_file():

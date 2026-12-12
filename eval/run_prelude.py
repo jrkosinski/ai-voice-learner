@@ -36,6 +36,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
+from voice_eval.backends import BACKENDS, DEFAULT_BACKEND
 from voice_eval.prelude import hub
 from voice_eval.prelude.agents import LEARNING, Agent, Cold, InVoice, Learning, Samples
 from voice_eval.prelude.run import STOP_AFTER, Record, Summary, run, summarize
@@ -43,8 +44,7 @@ from voice_eval.prelude.sources import Row, Source
 from voice_eval.prelude.tasks import TASKS, Task, sample
 from voice_eval.prelude.user import SimulatedUser
 from voice_eval.settings import toml
-from voice_learner.adapters.claude import DEFAULT_EFFORT, DEFAULT_MODEL, ClaudeModel
-from voice_learner.adapters.claude_code import ClaudeCodeModel
+from voice_learner.adapters.claude import DEFAULT_MODEL
 from voice_learner.adapters.voice_folder import SETTINGS, VoiceFolder
 from voice_learner.core.voice import Settings, Voice
 from voice_learner.ports.model import Model, ModelError, Usage
@@ -52,23 +52,6 @@ from voice_learner.ports.voices import VoiceStore
 
 INSTALL = "the eval's packages are in its group: uv run --group eval python eval/run_prelude.py"
 SOURCE_ERRORS = (ValueError, OSError, zipfile.BadZipFile, ImportError)
-
-
-def claude(name: str) -> Model:
-    """Claude on an API key, by model name, at the default effort for the default model."""
-    return ClaudeModel(model=name, effort=DEFAULT_EFFORT if name == DEFAULT_MODEL else None)
-
-
-def claude_code(name: str) -> Model:
-    """Claude through Claude Code, on the subscription, at the default model's default effort."""
-    return ClaudeCodeModel(model=name, effort=DEFAULT_EFFORT if name == DEFAULT_MODEL else None)
-
-
-# Each backend's model by name, and a voice's model from its settings.
-BACKENDS: dict[str, tuple[Callable[[str], Model], Callable[[Settings], Model]]] = {
-    "subscription": (claude_code, ClaudeCodeModel.from_settings),
-    "api": (claude, ClaudeModel.from_settings),
-}
 
 
 def main(
@@ -96,7 +79,7 @@ def main(
     parser.add_argument(
         "--backend",
         choices=sorted(BACKENDS),
-        default="subscription",
+        default=DEFAULT_BACKEND,
         help="Claude through Claude Code on the subscription, or on an API key (subscription)",
     )
     parser.add_argument("--out", type=Path, help="the JSON lines file to write")
@@ -106,8 +89,8 @@ def main(
     args = parser.parse_args(argv)
 
     task = TASKS[args.task]
-    model_for = model_for or BACKENDS[args.backend][0]
-    voice_model = voice_model or BACKENDS[args.backend][1]
+    model_for = model_for or BACKENDS[args.backend].by_name
+    voice_model = voice_model or BACKENDS[args.backend].for_voice
     if args.fetch_only:
         return _fetch(task, rows)
     if args.out is None:

@@ -4,6 +4,19 @@ What's open, newest first, dated.
 
 ## 2026-12-12
 
+- **The README's example is one draw.** The model sets no temperature, and the first request
+  tried, a plain note, came back nearly the same cold and in the voice. The proposal shown gives
+  the voice room, and it was drawn once; a reader who reruns `eval/draft_example.py` gets another
+  pair of drafts
+- **The cold draft's empty system prompt is the adapter's word.** On the subscription the cold
+  draft runs through Claude Code with an empty system prompt file, which the adapter says replaces
+  Claude Code's own; that an empty file is taken as an empty prompt, and not as none given, hasn't
+  been checked against Claude Code itself. The API backend sends the empty prompt as it is
+- **The chart is redrawn by hand.** `eval/chart.py` runs when someone runs it; a run that lands in
+  Actions doesn't redraw the README. The scheduled eval is where that would go
+- **An SVG's text depends on the viewer's fonts.** The chart names a system sans and sizes its
+  columns for it; a font with wider digits could push a value label past the right margin on the
+  longest bar
 - **The learned pairs changed nothing in the past-edits voice.** Across 92 paragraph edits, no word
   was swapped or cut often enough to come up for graduation at the example voice's threshold, and
   the voice scored is the hand-learned rules. Whether a lower threshold, or the rules code can't

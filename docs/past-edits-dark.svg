@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="196" viewBox="0 0 640 196" role="img" data-plot-width="416" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title>Edit cost on 14 held-out pairs, mean tokens</title>
+<text x="20" y="24" font-size="16" font-weight="600" fill="#efefef">Edit cost on 14 held-out pairs, mean tokens</text>
+<text x="20" y="44" font-size="12" fill="#9c9c9c">Lower is less for the writer to change. Measured 12 December 2026.</text>
+<text x="136" y="66.0" font-size="13" text-anchor="end" dominant-baseline="central" fill="#efefef">Cold draft</text>
+<rect class="bar" x="148" y="56" width="363.2" height="20" rx="4" fill="#338ced"/>
+<rect class="bar-end" x="148" y="56" width="4" height="20" fill="#338ced"/>
+<text x="519.2" y="66.0" font-size="13" font-weight="600" dominant-baseline="central" fill="#efefef">11.8</text>
+<text x="136" y="106.0" font-size="13" text-anchor="end" dominant-baseline="central" fill="#efefef">In the voice</text>
+<rect class="bar" x="148" y="96" width="266.3" height="20" rx="4" fill="#338ced"/>
+<rect class="bar-end" x="148" y="96" width="4" height="20" fill="#338ced"/>
+<text x="422.3" y="106.0" font-size="13" font-weight="600" dominant-baseline="central" fill="#efefef">8.6</text>
+<text x="136" y="146.0" font-size="13" text-anchor="end" dominant-baseline="central" fill="#efefef">After samples</text>
+<rect class="bar" x="148" y="136" width="416.0" height="20" rx="4" fill="#338ced"/>
+<rect class="bar-end" x="148" y="136" width="4" height="20" fill="#338ced"/>
+<text x="572.0" y="146.0" font-size="13" font-weight="600" dominant-baseline="central" fill="#efefef">13.5</text>
+<line x1="148" y1="48" x2="148" y2="164" stroke="#383838" stroke-width="1"/>
+</svg>

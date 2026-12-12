@@ -11,6 +11,8 @@ import pytest
 import fake_claude
 import run_prelude
 from fakes import FakeModel
+from voice_eval import backends
+from voice_eval.backends import Backend
 from voice_eval.prelude.agents import LEARNING
 from voice_eval.prelude.sources import Source
 from voice_learner.adapters.claude import DEFAULT_MODEL, ClaudeModel
@@ -137,8 +139,8 @@ def test_a_model_that_cant_be_set_up_stops_the_run_before_it_starts(
 
 def test_the_api_backend_is_claude_with_its_default_effort(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    default = run_prelude.claude(DEFAULT_MODEL)
-    other = run_prelude.claude("claude-sonnet-5-5")
+    default = backends.BACKENDS["api"].by_name(DEFAULT_MODEL)
+    other = backends.BACKENDS["api"].by_name("claude-sonnet-5-5")
     assert isinstance(default, ClaudeModel)
     assert isinstance(other, ClaudeModel)
     assert (default.effort, other.effort) == ("medium", None)
@@ -446,7 +448,7 @@ def test_the_api_backend_uses_the_api_models(
         asked.append(name)
         return FakeModel(answers=answer, name=name)
 
-    monkeypatch.setitem(run_prelude.BACKENDS, "api", (api, ClaudeModel.from_settings))
+    monkeypatch.setitem(backends.BACKENDS, "api", Backend(api, ClaudeModel.from_settings))
     args = ["--task", "summarization", "--count", "5", "--out", str(tmp_path / "r.jsonl")]
     assert run_prelude.main([*args, "--backend", "api"], rows=rows) == 0
     assert asked == [DEFAULT_MODEL, DEFAULT_MODEL]
@@ -456,8 +458,8 @@ def test_claude_code_is_the_subscriptions_model_with_its_default_effort(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("VOICE_LEARNER_CLAUDE_CODE", str(fake_claude.make(tmp_path / "bin")))
-    default = run_prelude.claude_code(DEFAULT_MODEL)
-    other = run_prelude.claude_code("claude-sonnet-5-5")
+    default = backends.BACKENDS["subscription"].by_name(DEFAULT_MODEL)
+    other = backends.BACKENDS["subscription"].by_name("claude-sonnet-5-5")
     assert isinstance(default, ClaudeCodeModel)
     assert isinstance(other, ClaudeCodeModel)
     assert (default.effort, other.effort) == ("medium", None)
