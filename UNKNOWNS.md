@@ -2,6 +2,26 @@
 
 What's open, newest first, dated.
 
+## 2026-12-12
+
+- **One call over every rule is coarse.** Live, the model passed "Two things are missing here, and
+  the first is decisive" under the framing rule, which bans that sentence by example, while finding
+  the overclaim, the sweeping negative and the AI markers in the same paragraph. A call per rule, or
+  a rule's examples quoted in the question, might catch it, at a cost in calls or prompt
+- **A text is judged alone, with the edit in view.** The model sees both texts of an edit and gives a
+  verdict on each; whether seeing the after sharpens or biases the verdict on the before is
+  untested, and a paragraph of own writing is judged with no edit at all
+- **The backlog drains at the cap.** A record of a hundred and some edits at the default cap takes
+  several learns to judge through; only raising `judgments` in `voice.toml` does it in one go. A
+  verb that judges everything waiting would do it on demand
+- **A learn in automatic graduation judges twice.** Its own recount and the consolidation's each
+  judge up to the cap
+- **The verdicts don't name the model.** A voice that switches models keeps the verdicts the old one
+  gave; a model's name in the record would let a recount tell them apart
+- **A cut paragraph gives no evidence.** Live, an edit that cut a paragraph and added a new one in
+  its place was judged on the added paragraph alone, as own writing; the hunking saw a cut and an
+  addition, not a rewrite
+
 ## 2026-12-11
 
 - **The Claude Code config names the checkout and the voice by their full paths.** Until a release
@@ -47,7 +67,8 @@ What's open, newest first, dated.
 ## 2026-12-08
 
 - **Only rules code can check have counts.** Most rules are prose, and loose patterns need the
-  model; their counts stay as they are until the model judges which pairs touch them
+  model; their counts stay as they are until the model judges which pairs touch them. Closed
+  2026-12-12: the model judges them, decision 0022
 - **A count isn't a verdict yet.** Nothing narrows or retires a rule that keeps losing, or flags one
   the person's own writing breaks; consolidation will, and its thresholds are unset
 - **Own writing may not be unassisted.** A paragraph added to a draft is counted as the person's own,

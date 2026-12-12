@@ -14,7 +14,7 @@ import pytest
 from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 
-from fakes import FakeModel, FakeVoiceStore, FakeWorkspace, voice_of
+from fakes import FakeModel, FakeVoiceStore, FakeWorkspace, verdicts, voice_of
 from voice_learner.adapters import mcp_server
 from voice_learner.adapters.claude import ClaudeModel
 from voice_learner.adapters.claude_code import ClaudeCodeModel
@@ -281,6 +281,24 @@ async def test_learn_records_the_edits_since_the_draft_with_their_reason() -> No
 
 
 @pytest.mark.anyio
+async def test_learn_and_consolidate_report_what_the_model_judged_and_what_waits() -> None:
+    prose = RULES + "\n## Say the Thing\n\nDelete the sentence.\n"
+    served = Served(
+        files={"old.md": "Here is the thing: we ship.\n", "new.md": "We ship.\n"},
+        voices={"mine": store(prose)},
+        answers=lambda _system, prompt: verdicts(prompt, lambda tag, _title: tag == "before"),
+    )
+    errored, report, _ = await served.call("learn", document="new.md", before="old.md")
+    assert not errored
+    assert (report["judged"], report["waiting"], report["uncounted"]) == (1, 0, None)
+    assert served.store.voice.rules.section("Say the Thing").data.evidence.supporting == 1
+    served.store.pairs.append([Pair("Here is one: we test.", "We test.", Channel.FILE_EDIT, WHEN)])
+    errored, report, _ = await served.call("consolidate")
+    assert not errored
+    assert (report["judged"], report["waiting"]) == (1, 0)
+
+
+@pytest.mark.anyio
 async def test_learn_takes_a_before_and_an_after_from_the_workspace() -> None:
     served = Served(files={"old.md": "We utilize it.\n", "new.md": "We use it.\n"})
     errored, report, _ = await served.call("learn", document="new.md", before="old.md")
@@ -492,6 +510,7 @@ async def test_voice_shows_each_layer_and_the_open_questions() -> None:
             "read_reasons": False,
             "graduation": "manual",
             "replays": 4,
+            "judgments": 20,
         },
         "rules": [
             {

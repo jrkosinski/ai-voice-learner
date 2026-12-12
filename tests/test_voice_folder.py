@@ -8,12 +8,14 @@ from pathlib import Path
 import pytest
 
 from voice_learner.adapters.graduation_file import JsonlGraduationLog
+from voice_learner.adapters.judgment_file import JsonlJudgmentLog
 from voice_learner.adapters.pair_file import JsonlPairLog
 from voice_learner.adapters.question_file import JsonlQuestionLog
 from voice_learner.adapters.voice_folder import VoiceFolder
 from voice_learner.core.documents import RuleData, VoiceFormatError, parse_rules
 from voice_learner.core.evidence import Sample
 from voice_learner.core.graduation import Graduation, Outcome
+from voice_learner.core.judging import Judgment
 from voice_learner.core.pairs import Channel, Pair
 from voice_learner.core.questions import Question
 from voice_learner.core.voice import Settings, parse_settings
@@ -52,6 +54,11 @@ def test_the_cut_pass_is_on_unless_a_voice_switches_it_off() -> None:
     assert parse_settings("", default_name="x").cut_pass is True
     off = parse_settings("[writing]\ncut_pass = false\n", default_name="x")
     assert off.cut_pass is False
+
+
+def test_a_recount_judges_twenty_items_unless_a_voice_says_otherwise() -> None:
+    assert parse_settings("", default_name="x").judgments == 20
+    assert parse_settings("[learning]\njudgments = 0\n", default_name="x").judgments == 0
 
 
 def test_graduation_is_manual_with_four_replays_unless_a_voice_says_otherwise() -> None:
@@ -96,6 +103,8 @@ def test_a_voice_that_names_no_model_leaves_it_to_the_adapter() -> None:
         ("[learning]\ngraduation = 'sometimes'", "graduation"),
         ("[learning]\nreplays = -1", "replays"),
         ("[learning]\nreplays = true", "replays"),
+        ("[learning]\njudgments = -1", "judgments"),
+        ("[learning]\njudgments = 2.5", "judgments"),
         ("[writing]\nlength = 3", "length"),
         ("[model]\ntemperature = 0.2", "temperature"),
     ],
@@ -208,6 +217,15 @@ def test_the_graduations_are_the_folders_graduations_jsonl(tmp_path: Path) -> No
     )
     VoiceFolder(folder).graduations.append([graduate])
     assert JsonlGraduationLog(folder / "graduations.jsonl").read() == [graduate]
+
+
+def test_the_judgments_are_the_folders_judgments_jsonl(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    judgment = Judgment(
+        "a" * 16, "Say the Thing", "b" * 16, True, datetime(2026, 12, 12, tzinfo=UTC)
+    )
+    VoiceFolder(folder).judgments.append([judgment])
+    assert JsonlJudgmentLog(folder / "judgments.jsonl").read() == [judgment]
 
 
 def test_the_questions_are_the_folders_questions_jsonl(tmp_path: Path) -> None:

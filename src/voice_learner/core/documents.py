@@ -186,6 +186,19 @@ class Section[D]:
     data: D
     block: tuple[int, int] | None = None
 
+    def without_block(self) -> str:
+        """The section as the person wrote it, heading included, the `voice` block taken out."""
+        if self.block is None:
+            return self.text
+        start, end = self.block
+        removed = _without_block(self.text, start, end)
+        after = self.text[end:]
+        before = removed[: len(removed) - len(after)]
+        # Text right after the block would run into the paragraph before it; keep them apart.
+        if after[:1] not in ("", "\n", "\r") and not before.endswith(("\n\n", "\n\r\n")):
+            return before + _line_end(before, "\n") + after
+        return removed
+
 
 @dataclass(frozen=True)
 class Document[D]:
@@ -202,20 +215,7 @@ class Document[D]:
 
     def without_blocks(self) -> str:
         """The document as the person wrote it, with the system's `voice` blocks taken out."""
-        parts = [self.preamble]
-        for section in self.sections:
-            if section.block is None:
-                parts.append(section.text)
-                continue
-            start, end = section.block
-            removed = _without_block(section.text, start, end)
-            after = section.text[end:]
-            before = removed[: len(removed) - len(after)]
-            # Text right after the block would run into the paragraph before it; keep them apart.
-            if after[:1] not in ("", "\n", "\r") and not before.endswith(("\n\n", "\n\r\n")):
-                removed = before + _line_end(before, "\n") + after
-            parts.append(removed)
-        return "".join(parts)
+        return self.preamble + "".join(section.without_block() for section in self.sections)
 
     def section(self, title: str) -> Section[D]:
         """Return the section with this title."""

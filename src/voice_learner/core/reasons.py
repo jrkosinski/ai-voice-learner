@@ -204,7 +204,7 @@ def _taken(
     text: str, voice: Voice, now: datetime, answering: bool, broken: str | None, usage: Usage
 ) -> Read:
     """The reading the model answered, checked; a ValueError says what's wrong with it."""
-    data = _object(text)
+    data = json_object(text)
     reading = data.get("reading")
     if reading == Reading.UNCLEAR and answering:
         reading = Reading.NOTE
@@ -217,7 +217,7 @@ def _taken(
         return _against(voice, broken, usage)
     if reading != Reading.RULE:
         raise ValueError(f"{reading!r} isn't a reading")
-    title, rule = _bare(_text(data, "title")), _text(data, "rule")
+    title, rule = bare_title(_text(data, "title")), _text(data, "rule")
     restates = data.get("restates")
     if restates is not None and not isinstance(restates, str):
         raise ValueError("restates must be a rule's title or null")
@@ -255,20 +255,20 @@ def _section(voice: Voice, name: str | None) -> str | None:
     """The title of the rule a name means: its title without a number, in any case."""
     if name is None:
         return None
-    wanted = _bare(name).casefold()
+    wanted = bare_title(name).casefold()
     return next(
         (section.title for section in voice.rules.sections if section.title.casefold() == wanted),
         None,
     )
 
 
-def _bare(title: str) -> str:
+def bare_title(title: str) -> str:
     """A title without the number or the heading marks a model may give it."""
     return NUMBERED.sub("", title).strip()
 
 
-def _object(text: str) -> dict[str, Any]:
-    """The JSON object in a reply, a code fence around it allowed."""
+def json_object(text: str) -> dict[str, Any]:
+    """The JSON object in a model's reply, a code fence around it allowed; else a ValueError."""
     text = text.strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[-1].rsplit("```", 1)[0]
