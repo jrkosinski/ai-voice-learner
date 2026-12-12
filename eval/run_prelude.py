@@ -3,11 +3,13 @@ r"""Run PRELUDE's benchmark against an agent, and keep a record of every message
     uv run --group eval python eval/run_prelude.py --task summarization --count 200 --seed 0 \
         --out runs/summarization-cold-0.jsonl
 
-Without `--voice` or `--samples`, the user edits the model's cold answer. With `--voice FOLDER`, it
-edits that answer rewritten in the voice; with `--samples`, rewritten after samples of that user's
-own writing, the texts they revised earlier in the run. Each message's record goes into `--out` as a
-line of JSON the moment it's done; a run cut short keeps what it finished. A run never writes over
-an earlier one. The summary at the end gives the mean cost and the tokens the writer and the user
+Without `--voice`, `--samples` or `--learn`, the user edits the model's cold answer. With `--voice
+FOLDER`, it edits that answer rewritten in the voice; with `--samples`, rewritten after samples of
+that user's own writing, the texts they revised earlier in the run; with `--learn FOLDER`, rewritten
+in a voice learned from that user's edits as the run goes, one voice folder per user under FOLDER.
+Each message's record goes into `--out` as a line of JSON the moment it's done; a run cut short
+keeps what it finished. A run never writes over an earlier one, nor into a voices folder that
+exists. The summary at the end gives the mean cost and the tokens the writer and the user
 used; `--summary` adds it, as Markdown, to the end of a file, even when the run breaks off.
 
 `--no-articles` leaves each article out of its record, which names the source and the row that find
@@ -30,19 +32,22 @@ import sys
 import zipfile
 from collections import Counter
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from voice_eval.prelude import hub
-from voice_eval.prelude.agents import Agent, Cold, InVoice, Samples
+from voice_eval.prelude.agents import LEARNING, Agent, Cold, InVoice, Learning, Samples
 from voice_eval.prelude.run import STOP_AFTER, Record, Summary, run, summarize
 from voice_eval.prelude.sources import Row, Source
 from voice_eval.prelude.tasks import TASKS, Task, sample
 from voice_eval.prelude.user import SimulatedUser
+from voice_eval.settings import toml
 from voice_learner.adapters.claude import DEFAULT_EFFORT, DEFAULT_MODEL, ClaudeModel
 from voice_learner.adapters.claude_code import ClaudeCodeModel
-from voice_learner.adapters.voice_folder import VoiceFolder
+from voice_learner.adapters.voice_folder import SETTINGS, VoiceFolder
 from voice_learner.core.voice import Settings, Voice
 from voice_learner.ports.model import Model, ModelError, Usage
+from voice_learner.ports.voices import VoiceStore
 
 INSTALL = "the eval's packages are in its group: uv run --group eval python eval/run_prelude.py"
 SOURCE_ERRORS = (ValueError, OSError, zipfile.BadZipFile, ImportError)
@@ -80,6 +85,9 @@ def main(
     rewrite.add_argument(
         "--samples", action="store_true", help="rewrite after samples of each user's writing"
     )
+    rewrite.add_argument(
+        "--learn", type=Path, help="learn a voice per user from their edits, kept in this folder"
+    )
     parser.add_argument("--count", type=int, default=200, help="messages to draw (200)")
     parser.add_argument("--seed", type=int, default=0, help="the sample's seed (0)")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="the cold answer's model")
@@ -106,6 +114,8 @@ def main(
     out: Path = args.out
     if out.exists():
         return _stop(f"{out} exists; a run doesn't write over an earlier one")
+    if args.learn is not None and args.learn.exists():
+        return _stop(f"{args.learn} exists; a run doesn't write into an earlier one's voices")
 
     with contextlib.ExitStack() as files:
         voice: Voice | None = None
@@ -118,6 +128,9 @@ def main(
             if args.voice:
                 voice = VoiceFolder(args.voice).load()
                 agent = InVoice(cold, voice_model(voice.settings), voice)
+            if args.learn:
+                args.learn.mkdir(parents=True)
+                agent = Learning(cold, voice_model(LEARNING), voices(args.learn))
             user = SimulatedUser(model_for(args.user_model), task)
             summary_file = (
                 files.enter_context(args.summary.open("a", encoding="utf-8"))
@@ -156,6 +169,23 @@ def main(
     return 0 if summary.mean_cost is not None else 1
 
 
+def voices(folder: Path) -> Callable[[str], VoiceStore]:
+    """A voice folder per user under `folder`, made empty with the learning agent's settings.
+
+    A source's name can hold a slash, as a Hugging Face data set's does; the folder's name has a
+    dash there, and the voice keeps the name.
+    """
+
+    def store_for(user: str) -> VoiceStore:
+        path = folder / user.replace("/", "-")
+        if not path.exists():
+            path.mkdir()
+            (path / SETTINGS).write_text(toml(replace(LEARNING, name=user)), encoding="utf-8")
+        return VoiceFolder(path)
+
+    return store_for
+
+
 def describe(summary: Summary) -> str:
     """The summary in two lines."""
     mean = "no mean cost" if summary.mean_cost is None else f"mean cost {summary.mean_cost:.1f}"
@@ -183,6 +213,8 @@ def markdown(
         if voice
         else "with samples of each user's writing"
         if args.samples
+        else f"learning a voice per user in {args.learn}"
+        if args.learn
         else "cold"
     )
     mean = "none" if summary.mean_cost is None else f"{summary.mean_cost:.1f}"
@@ -193,11 +225,13 @@ def markdown(
         ("Mean cost", mean),
         ("Writer", _models([record.draft_model for record in records], args.model)),
     ]
-    if voice or args.samples:
+    if voice or args.samples or args.learn:
         asked = (voice.settings.model if voice else None) or DEFAULT_MODEL
         rewrites = [record.model for record in records if record.rewritten]
         rows.append(("Rewritten", str(summary.rewritten)))
         rows.append(("Rewriter", _models(rewrites, asked)))
+    if args.learn:
+        rows.append(("Learning failed", str(summary.unlearned)))
     rows += [
         ("User", _models([record.user_model for record in records], args.user_model)),
         ("Backend", args.backend),

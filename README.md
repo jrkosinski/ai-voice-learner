@@ -16,8 +16,9 @@ PRELUDE's benchmark, run against the rewrite; and learning's first steps, a pers
 as pairs and their reasons read: one-offs set aside, stated rules added, and questions asked where
 an edit is unclear; the evidence for and against each rule, counted by code where it can check and
 from the model's verdicts where it can't; and the words the person swaps and cuts, counted and
-graduated into the rules behind a replay gate; and the MCP server, the verbs as tools for Claude
-Code. The rest of the learner comes in pull requests from here.
+graduated into the rules behind a replay gate; the MCP server, the verbs as tools for Claude
+Code; and the evals that measure the learner, on PRELUDE's users and on the owner's own past
+edits. The rest of the learner comes in pull requests from here.
 
 ## Pairs
 
@@ -375,10 +376,12 @@ full path `which uv` prints as the command. Once a release carries the server,
 The proof is a measured eval: how much less a person edits a draft rewritten in their voice. The
 first data set is PRELUDE's benchmark, where a model plays users with hidden preferences and edits
 what an agent writes. `eval/` runs it against the model's cold answer, that answer rewritten in a
-voice, or rewritten after samples of the user's own writing, on a machine or by hand from the
-Actions tab. A second set mines a writer's own edits from a repo's history; it stays private, and
-only its numbers will be published. No numbers yet. `eval/README.md` says how to run it and where it
-departs from the paper.
+voice, rewritten after samples of the user's own writing, or rewritten in a voice the package
+learns from that user's edits as the run goes, on a machine or by hand from the Actions tab. A
+second set mines a writer's own edits from a repo's history and scores the held-out ones against
+the voice learned from the rest; the set stays private, and only its numbers are published.
+`eval/README.md` says how to run both and where the port departs from the paper; `eval/RESULTS.md`
+keeps the numbers, dated.
 
 ## Development
 

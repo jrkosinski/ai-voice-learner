@@ -26,6 +26,10 @@ on:
         description: Rewrite the answers after samples of each user's own writing (not with a voice)
         type: boolean
         default: false
+      learn:
+        description: Learn a voice per user from their edits as the run goes (not with a voice or samples)
+        type: boolean
+        default: false
       count:
         description: Messages to draw for each task (the paper drew 200)
         type: number
@@ -66,9 +70,14 @@ jobs:
           BACKEND: ${{ inputs.backend }}
           VOICE: ${{ inputs.voice }}
           SAMPLES: ${{ inputs.samples }}
+          LEARN: ${{ inputs.learn }}
         run: |
-          if [ -n "$VOICE" ] && [ "$SAMPLES" = "true" ]; then
-            echo "::error::A run rewrites in a voice or after samples; this form asks for both."
+          asked=0
+          if [ -n "$VOICE" ]; then asked=$((asked + 1)); fi
+          if [ "$SAMPLES" = "true" ]; then asked=$((asked + 1)); fi
+          if [ "$LEARN" = "true" ]; then asked=$((asked + 1)); fi
+          if [ "$asked" -gt 1 ]; then
+            echo "::error::A run rewrites in a voice, after samples or with a learned voice; this form asks for more than one."
             exit 1
           fi
           if [ "$BACKEND" = "subscription" ] && [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
@@ -126,6 +135,7 @@ jobs:
           TASK: ${{ matrix.task }}
           VOICE: ${{ inputs.voice }}
           SAMPLES: ${{ inputs.samples }}
+          LEARN: ${{ inputs.learn }}
           COUNT: ${{ inputs.count }}
           SEED: ${{ inputs.seed }}
           MODEL: ${{ inputs.model }}
@@ -136,6 +146,7 @@ jobs:
             --out "runs/prelude-$TASK.jsonl" --summary "$GITHUB_STEP_SUMMARY")
           if [ -n "$VOICE" ]; then args+=(--voice "$VOICE"); fi
           if [ "$SAMPLES" = "true" ]; then args+=(--samples); fi
+          if [ "$LEARN" = "true" ]; then args+=(--learn "runs/voices-$TASK"); fi
           if [ -n "$MODEL" ]; then args+=(--model "$MODEL"); fi
           if [ -n "$USER_MODEL" ]; then args+=(--user-model "$USER_MODEL"); fi
           uv run --frozen --group eval python eval/run_prelude.py "${args[@]}"

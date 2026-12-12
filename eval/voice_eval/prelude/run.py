@@ -3,7 +3,9 @@
 A message whose answer or edit fails is recorded with the error, what it used and what it had made,
 and the run goes on; it counts as failed, and the mean cost leaves it out. PRELUDE retried a
 failing call until it worked. After `STOP_AFTER` failures in a row the run stops: a failure that
-keeps coming back, a wrong model name or an outage, would be paid for again on every message.
+keeps coming back, a wrong model name or an outage, would be paid for again on every message. A
+learn that fails after the edit is recorded on the message, which keeps its cost: the user's edit
+was made and measured, whatever the agent made of it.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from voice_eval.prelude.cost import edit_cost
 from voice_eval.prelude.failures import UnfinishedError
 from voice_eval.prelude.tasks import Message, Task
 from voice_eval.prelude.user import Edit
+from voice_learner.core.learning import LearningError
 from voice_learner.core.writing import WritingError
 from voice_learner.ports.model import ModelError, Usage
 
@@ -40,7 +43,9 @@ class Record:
     `rewritten` says whether the cold answer was rewritten. `row` finds the article in its source
     again, and `fingerprint`, the start of the article's
     SHA-256, says whether the row found is still the same article. `draft_model` wrote the cold
-    answer, `model` the answer, and `user_model` the user's last word.
+    answer, `model` the answer, and `user_model` the user's last word. `writer` counts what the
+    agent used answering and learning; `learning` says why the learning failed, when it did, for a
+    message that still finished.
     """
 
     index: int
@@ -62,6 +67,7 @@ class Record:
     writer: Usage = field(default_factory=Usage)
     user: Usage = field(default_factory=Usage)
     error: str | None = None
+    learning: str | None = None
 
     def to_json(self, *, articles: bool = True) -> str:
         """The record as one line of JSON; without its article, unless `articles`."""
@@ -76,7 +82,8 @@ class Summary:
     """A run in brief: the messages, how many failed, were accepted or were rewritten, the cost.
 
     `rewritten` counts the answers rewritten before they went to the user: a samples run sends a
-    user's first answer cold, with no samples to go on.
+    user's first answer cold, with no samples to go on. `unlearned` counts the messages whose edit
+    the agent failed to learn from.
     """
 
     messages: int
@@ -86,6 +93,7 @@ class Summary:
     mean_cost: float | None
     writer: Usage
     user: Usage
+    unlearned: int = 0
 
 
 def run(task: Task, messages: Iterable[Message], agent: Agent, user: Editor) -> Iterator[Record]:
@@ -110,6 +118,7 @@ def summarize(records: Sequence[Record]) -> Summary:
         mean_cost=sum(costs) / len(costs) if costs else None,
         writer=sum((record.writer for record in records), Usage()),
         user=sum((record.user for record in records), Usage()),
+        unlearned=sum(record.learning is not None for record in records),
     )
 
 
@@ -131,15 +140,21 @@ def _message(task: Task, index: int, message: Message, agent: Agent, user: Edito
         return replace(record, judgement=error.judgement, user=error.usage, error=str(error))
     except (ModelError, WritingError) as error:
         return replace(record, user=error.usage, error=str(error))
-    agent.learn(message, answer.text, edit.text)
+    learning = None
+    try:
+        learned = agent.learn(message, answer.text, edit.text)
+    except (LearningError, ModelError) as error:
+        learned, learning = error.usage, str(error)
     return replace(
         record,
         edited=edit.text,
         accepted=edit.accepted,
         judgement=edit.judgement,
         cost=edit_cost(answer.text, edit.text),
+        writer=record.writer + learned,
         user=edit.usage,
         user_model=edit.model,
+        learning=learning,
     )
 
 
