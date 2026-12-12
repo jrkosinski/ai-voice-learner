@@ -90,6 +90,11 @@ def test_the_model_judges_prose_rules_and_loose_patterns_and_code_the_rest() -> 
     )
 
 
+def test_prose_after_a_rules_block_stays_a_paragraph_of_its_own() -> None:
+    rules = "## Rule\n\nFirst.\n\n```voice\npinned = true\n```\nSecond.\n"
+    assert judged_rules(voice_of(rules))["Rule"].text == "## Rule\n\nFirst.\n\nSecond."
+
+
 def test_a_rule_is_known_by_its_prose_or_its_loose_patterns_and_the_heading_doesnt_count() -> None:
     renumbered = judged_rules(voice_of(RULES.replace("## 3. Say the Thing", "## 7. Say the Thing")))
     assert renumbered["Say the Thing"].about == SHOWN["Say the Thing"].about
@@ -156,6 +161,27 @@ def test_an_edit_is_asked_about_the_rules_either_of_its_texts_waits_on() -> None
     judged = {(key("before"), "Banned Words"): False, (key("after"), "Say the Thing"): True}
     assert pending(VOICE, [pair("before", "after")], [], judged) == [
         Item("before", "after", ("Banned Words", "Say the Thing"))
+    ]
+
+
+def test_a_text_two_edits_share_is_asked_about_by_the_first_alone() -> None:
+    newer, older = pair("a", "b"), pair("a", "c", EARLIER)
+    both = ("Banned Words", "Say the Thing")
+    assert pending(VOICE, [older, newer], [], {}) == [Item("a", "b", both), Item(None, "c", both)]
+    shared_after = [pair("a", "b"), pair("d", "b", EARLIER)]
+    assert pending(VOICE, shared_after, [], {}) == [Item("a", "b", both), Item(None, "d", both)]
+    samples = [Sample("a.md", "b\n")]
+    assert pending(VOICE, [pair("a", "b")], samples, {}) == [Item("a", "b", both)]
+
+
+def test_a_verdict_given_earlier_in_the_round_is_dropped() -> None:
+    model = judging(lambda tag, _title: tag == "before")
+    items = [Item("a", "b", ("Say the Thing",)), Item("a", "c", ("Say the Thing",))]
+    judged = judge(VOICE, items, model, judged={}, at_most=5, now=WHEN)
+    assert [(j.text, j.breaks) for j in judged.judgments] == [
+        (key("a"), True),
+        (key("b"), False),
+        (key("c"), False),
     ]
 
 
@@ -269,12 +295,13 @@ def test_an_answer_that_cant_be_read_ends_the_round_with_nothing_kept_from_it(
     assert len(model.calls) == 1
 
 
-def test_a_paragraphs_verdict_must_be_one_boolean() -> None:
+def test_a_paragraphs_verdict_must_be_one_boolean_and_the_failure_names_a_paragraph() -> None:
     model = FakeModel(answers=['{"Say the Thing": {"before": true, "after": false}}'])
     judged = judge(
         VOICE, [Item(None, "c", ("Say the Thing",))], model, judged={}, at_most=5, now=WHEN
     )
     assert judged.failed is not None
+    assert "verdict on a paragraph" in judged.failed
     assert "must be true or false" in judged.failed
 
 
@@ -345,6 +372,11 @@ def test_a_judgments_id_is_its_verdict_not_its_time() -> None:
             '{"v": 1, "text": "a", "rule": "r", "about": "b", "at": "2026-12-12T09:30:00", '
             '"breaks": true}',
             "time zone",
+        ),
+        (
+            '{"v": 1, "text": "a", "rule": "r", "about": "b", "at": "0001-01-01T00:00:00+05:00", '
+            '"breaks": true}',
+            "out of range",
         ),
         (
             '{"v": 1, "id": "nope", "text": "a", "rule": "r", "about": "b", '

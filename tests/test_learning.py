@@ -1234,13 +1234,19 @@ def test_the_cap_judges_so_many_a_recount_and_the_rest_wait_for_the_next() -> No
     assert len(model.calls) == 2
 
 
-def test_judgments_at_zero_switches_the_judging_off_and_nothing_waits() -> None:
-    settings = Settings(name="mine", judgments=0)
-    store = FakeVoiceStore(voice=Voice(settings, parse_rules(PROSE), parse_essence(""), ""))
+def test_judgments_at_zero_switches_the_judging_off_asking_and_counting_alike() -> None:
+    store = FakeVoiceStore(voice=voice_with(PROSE))
     model = judging(framing)
-    learned = learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN, model=model)
-    assert (learned.judged, learned.waiting) == (0, 0)
-    assert model.calls == []
+    learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN, model=model)
+    assert prose_evidence(store) == Evidence(supporting=1)
+    off = Settings(name="mine", judgments=0)
+    store.voice = replace(store.voice, settings=off)
+    counted = recount(store, now=LATER, model=model)
+    assert (counted.judged, counted.waiting) == (0, 1)
+    assert prose_evidence(store) == Evidence()
+    assert len(model.calls) == 1
+    store.voice = replace(store.voice, settings=Settings(name="mine"))
+    assert recount(store, now=LATER).counts["Say the Thing"] == Evidence(supporting=1)
 
 
 def test_a_model_that_fails_leaves_the_learn_done_and_the_edits_waiting() -> None:
@@ -1293,16 +1299,44 @@ def test_judgments_that_cant_be_kept_count_this_once_and_say_so() -> None:
     assert prose_evidence(store) == Evidence(supporting=1)
 
 
-def test_judgments_that_cant_be_read_count_as_none_and_say_so() -> None:
+def test_judgments_that_cant_be_read_count_as_none_and_nothing_is_asked_until_they_can() -> None:
     class Broken(MemoryLog[Judgment]):
         def read(self) -> list[Judgment]:
             raise JudgmentFormatError("judgments.jsonl, line 1: not valid JSON")
 
     store = FakeVoiceStore(voice=voice_with(PROSE), judgments=Broken())
-    learned = learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN)
+    model = judging(framing)
+    learned = learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN, model=model)
     assert learned.uncounted is not None
     assert "judgments can't be read" in learned.uncounted
-    assert learned.waiting == 1
+    assert (learned.judged, learned.waiting) == (0, 1)
+    assert model.calls == []
+
+
+def test_a_learn_in_automatic_graduation_judges_in_both_recounts_and_counts_what_waits() -> None:
+    class FlakyLoad(FakeVoiceStore):
+        loads = 0
+        fails_on = 0
+
+        def load(self) -> Voice:
+            """Fail on the consolidation's recount, the fifth read of a learn."""
+            self.loads += 1
+            if self.loads == self.fails_on:
+                raise VoiceFormatError("a voice block is never closed")
+            return self.voice
+
+    settings = Settings(name="mine", judgments=1, graduation="automatic", replays=0)
+    before = "Here is one: we ship.\n\nHere is two: we test.\n\nHere is three: we rest.\n"
+    after = "We ship.\n\nWe test.\n\nWe rest.\n"
+    store = FlakyLoad(voice=Voice(settings, parse_rules(PROSE), parse_essence(""), ""))
+    store.fails_on = 0
+    learned = learn_from_texts(before, after, store=store, now=WHEN, model=judging(framing))
+    assert (learned.judged, learned.waiting) == (2, 1)
+    store = FlakyLoad(voice=Voice(settings, parse_rules(PROSE), parse_essence(""), ""))
+    store.fails_on = 5
+    learned = learn_from_texts(before, after, store=store, now=WHEN, model=judging(framing))
+    assert learned.uncounted is not None
+    assert (learned.judged, learned.waiting) == (1, 2)
 
 
 def test_an_answer_and_a_consolidation_judge_too() -> None:

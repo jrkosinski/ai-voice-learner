@@ -347,20 +347,23 @@ def _judged(
     """The model's verdicts that hold, after asking it about what waits, when it can be asked.
 
     Returns the verdicts by text and rule, how many items were judged now, how many still wait, and
-    what the judging used. Judgments that can't be read count as none, and new ones that can't be
-    kept count this once; `problems` says so.
+    what the judging used. With the voice's `judgments` at 0 nothing is asked or counted, and
+    everything waits. Judgments that can't be read count as none, and nothing is asked until they
+    can be; new ones that can't be kept count this once. `problems` says so.
     """
     shown = judged_rules(voice)
-    try:
-        verdicts = valid(store.judgments.read(), shown)
-    except (ValueError, OSError) as error:
-        verdicts = {}
-        problems.append(f"the judgments can't be read, and none are counted: {_cause(error)}")
     at_most = voice.settings.judgments
-    if not at_most:
-        return verdicts, 0, 0, Usage()
+    readable = True
+    try:
+        verdicts = valid(store.judgments.read(), shown) if at_most else {}
+    except (ValueError, OSError) as error:
+        verdicts, readable = {}, False
+        problems.append(
+            "the judgments can't be read; none are counted and nothing is judged until they "
+            f"can be: {_cause(error)}"
+        )
     items = pending(voice, pairs, samples, verdicts)
-    if not items or model is None:
+    if not items or model is None or not at_most or not readable:
         return verdicts, 0, len(items), Usage()
     judged = judge(voice, items, model, judged=verdicts, at_most=at_most, now=now)
     if judged.failed is not None:
@@ -674,7 +677,7 @@ def _record(
     if consolidated is not None:
         uncounted, offered = consolidated.uncounted, consolidated.candidates
         removed += consolidated.removed
-        judged, waiting = judged + consolidated.judged, consolidated.waiting
+        judged, waiting = judged + consolidated.judged, max(waiting - consolidated.judged, 0)
     return Learned(
         pairs=pairs,
         added=added,

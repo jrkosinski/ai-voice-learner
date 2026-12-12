@@ -23,10 +23,13 @@ The evidence of the rules code can't check comes from the model (`voice_learner.
   both texts are judged; a paragraph of own writing that breaks it counts in `own`
 - the recount after every learn, answer and consolidation judges first, given a model, up to the
   voice's `judgments` setting in edits and paragraphs; the edits come first, the newest first, then
-  the samples' paragraphs. The rest wait, and each report says how many. 0 switches the judging off
+  the samples' paragraphs. The rest wait, and each report says how many. 0 switches the judging off,
+  the asking and the counting alike, for the ablation
+- a text two items share is asked about by the first alone, within a round as across them
 - a model that fails, or answers in a form that can't be read, ends the round with nothing kept
-  from that call, and the recount says why; judgments that can't be read count as none, and new ones
-  that can't be kept count this once
+  from that call, and the recount says why. Judgments that can't be read count as none, and nothing
+  is asked until they can be, since the answers would go into the same file; new ones that can't be
+  kept count this once
 
 ## Why
 

@@ -243,7 +243,7 @@ of own writing, with the rules in the system prompt where it caches them. Each v
 `judgments.jsonl`, one per text and rule; a text is asked about once. A rule whose prose or loose
 patterns change is judged again, and its counts start over. Under `[learning]` in `voice.toml`,
 `judgments` is how many edits and paragraphs one recount asks about; the rest wait for the next,
-each report says how many, and 0 switches the judging off.
+each report says how many, and 0 switches the judging off, the asking and the counting alike.
 
 The counts are taken again from the whole record after every learn, every answer and every
 consolidation, judging first when there's a model, and saved when they change; `recount` does it on

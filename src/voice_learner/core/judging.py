@@ -61,7 +61,7 @@ with these titles:
 {titles}"""
 
 TEXT = """\
-A paragraph the person wrote.
+A paragraph of text.
 
 {text}
 
@@ -99,7 +99,10 @@ class Judgment:
             raise ValueError("breaks must be true or false")
         if not isinstance(self.at, datetime) or self.at.utcoffset() is None:
             raise ValueError("at needs a time zone")
-        object.__setattr__(self, "at", self.at.astimezone(UTC))
+        try:
+            object.__setattr__(self, "at", self.at.astimezone(UTC))
+        except OverflowError as error:
+            raise ValueError("at is out of range once it's in UTC") from error
 
     @property
     def id(self) -> str:
@@ -158,10 +161,10 @@ def valid(judgments: Iterable[Judgment], shown: Mapping[str, Shown]) -> dict[tup
 
 @dataclass(frozen=True, slots=True)
 class Item:
-    """One thing to ask the model about: an edit's texts, or one paragraph, and the rules for it.
+    """One thing to ask the model about: an edit's two texts, or one text, and the rules for it.
 
-    `before` is None for a paragraph of the person's own writing, and for an edit whose before the
-    model has judged already.
+    `before` is None for one text alone: a paragraph of the person's own writing, or the one text
+    of an edit the model has yet to judge.
     """
 
     before: str | None
@@ -178,14 +181,19 @@ def pending(
     """What the model has yet to judge: the edits, the newest first, then the samples' paragraphs.
 
     An edit is its texts not yet judged against every judged rule, cut pairs and repeats left out;
-    a paragraph of own writing is judged alone. The `judged` verdicts are those that still hold.
+    a paragraph of own writing is judged alone. A text that two items share is asked about by the
+    first of them alone. The `judged` verdicts are those that still hold.
     """
     titles = tuple(judged_rules(voice))
     if not titles:
         return []
+    claimed: set[tuple[str, str]] = set(judged)
 
     def waiting(text: str) -> tuple[str, ...]:
-        return tuple(title for title in titles if (key(text), title) not in judged)
+        return tuple(title for title in titles if (key(text), title) not in claimed)
+
+    def claim(text: str, rules: tuple[str, ...]) -> None:
+        claimed.update((key(text), title) for title in rules)
 
     items: list[Item] = []
     seen: set[tuple[str, str]] = set()
@@ -197,8 +205,12 @@ def pending(
         before_rules = waiting(pair.before) if pair.before else ()
         after_rules = waiting(pair.after)
         rules = tuple(title for title in titles if title in before_rules or title in after_rules)
-        if rules:
-            items.append(Item(pair.before if before_rules else None, pair.after, rules))
+        if before_rules and after_rules:
+            items.append(Item(pair.before, pair.after, rules))
+        elif rules:
+            items.append(Item(None, pair.after if after_rules else pair.before, rules))
+        claim(pair.before, before_rules)
+        claim(pair.after, after_rules)
     for sample in samples:
         for paragraph in sample.paragraphs():
             if ("", paragraph) in seen:
@@ -207,6 +219,7 @@ def pending(
             rules = waiting(paragraph)
             if rules:
                 items.append(Item(None, paragraph, rules))
+                claim(paragraph, rules)
     return items
 
 
@@ -236,26 +249,29 @@ def judge(
     """Ask the model about up to `at_most` items, one call each, and return its new verdicts.
 
     An edit is asked about the rules either of its texts waits on; a verdict on a text and a rule
-    the model gave before (`judged`) is dropped, not replaced.
+    the model gave before (`judged`), or earlier in this round, is dropped, not replaced.
     """
     shown = judged_rules(voice)
     system = JUDGE + "\n\n" + tagged("rules", "\n\n".join(rule.text for rule in shown.values()))
     judgments: list[Judgment] = []
+    given: set[tuple[str, str]] = set(judged)
     usage = Usage()
     for done, item in enumerate(items[:at_most]):
+        what = "a paragraph" if item.before is None else "an edit"
         try:
             completion = model.complete(system=system, prompt=_prompt(item))
         except ModelError as error:
-            message = f"the model couldn't judge the edits: {error}"
+            message = f"the model couldn't judge {what}: {error}"
             return Judged(tuple(judgments), done, usage + error.usage, message)
         usage += completion.usage
         try:
             verdicts = _verdicts(completion.text, item)
         except ValueError as error:
-            message = f"the model's verdict on an edit can't be read: {error}"
+            message = f"the model's verdict on {what} can't be read: {error}"
             return Judged(tuple(judgments), done, usage, message)
         for text, title, breaks in verdicts:
-            if (key(text), title) not in judged:
+            if (key(text), title) not in given:
+                given.add((key(text), title))
                 judgments.append(Judgment(key(text), title, shown[title].about, breaks, now))
     return Judged(tuple(judgments), min(len(items), at_most), usage)
 
