@@ -55,6 +55,10 @@ its GitHub release notes.
 - The MCP server, `voice-learner-mcp`: the verbs as tools over stdio for Claude Code or any MCP
   client, with `answer` for the learner's questions and `consolidate` for manual graduation; one or
   more voices, switched by name; the `mcp` SDK as the package's `mcp` extra
+- The eval's learner: PRELUDE run against a voice learned per user from their edits, with the
+  learning's expense counted, and a writer's held-out past edits scored cold, in the voice learned
+  from the rest of them and after samples of their writing; the numbers kept dated in
+  `eval/RESULTS.md`, CIPHER's beside them
 - The model's verdicts for the rules code can't check: each edit and paragraph of own writing
   judged once against the prose rules and the loose patterns, kept in `judgments.jsonl` and counted
   into the evidence beside code's finds; `judgments` in `voice.toml` caps how many a recount asks

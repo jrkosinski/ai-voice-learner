@@ -4,15 +4,17 @@
 every other number is set against. `InVoice` takes a cold agent's answer and rewrites it in a voice
 with `rewrite_in_place`, the package's own verb, cut pass and all, with the model the voice's
 settings name. `Samples` takes a cold answer and rewrites it after samples of the user's own
-writing, the comparison the project's claim rests on: that edits teach more than samples. Given the
-cold run's agent, each differs from it only by the rewrite, which is what the eval measures. An
-answer names the model of the cold answer and of the text that went in.
+writing, the comparison the project's claim rests on: that edits teach more than samples.
+`Learning` is the package as a learner: a voice per user that starts empty, learns each edit as the
+user makes it, and rewrites the cold answer once it holds something. Given the cold run's agent,
+each differs from it only by the rewrite, which is what the eval measures. An answer names the
+model of the cold answer and of the text that went in.
 
 The user is the message's source. PRELUDE's agents had to work out which user they served; here
 each source's user is one person, as the package keeps one voice per person.
 
-Every agent has `learn`, called with the user's edit after each message. `Samples` keeps the
-user's revisions there; the others learn nothing yet, and the learner will plug in there.
+Every agent has `learn`, called with the user's edit after each message, and returns what the
+learning used, which the loop counts as the writer's: a learner's expense is part of its cost.
 """
 
 from __future__ import annotations
@@ -25,21 +27,32 @@ from typing import Protocol
 
 from voice_eval.prelude.failures import UnfinishedError
 from voice_eval.prelude.tasks import SYSTEM, Message, Task
-from voice_learner.adapters.workspace_memory import MemoryWorkspace
-from voice_learner.core.voice import Voice
-from voice_learner.core.writing import WritingError, rewrite_in_place, rewrite_prompt, tagged
+from voice_eval.rewrites import SAMPLES_KEPT, after_samples, in_voice
+from voice_learner.core.documents import VoiceFormatError
+from voice_learner.core.learning import LearningError, learn_from_texts
+from voice_learner.core.voice import Settings, Voice
+from voice_learner.core.writing import WritingError, system_prompt
 from voice_learner.ports.model import Model, ModelError, Usage
+from voice_learner.ports.voices import VoiceStore
 
-DOCUMENT = "answer.md"
+__all__ = [
+    "LEARNING",
+    "SAMPLES_KEPT",
+    "Agent",
+    "Answer",
+    "Cold",
+    "InVoice",
+    "Learning",
+    "Samples",
+]
 
-# PRELUDE's in-context baselines showed the model five past examples.
-SAMPLES_KEPT = 5
-SAMPLES = (
-    "You write in one person's voice. Below are samples of the person's own writing, each about "
-    "something else: they show the voice. Take from them how the person writes, never what the "
-    "samples say, and leave out anything in them that isn't the writing itself, such as a line "
-    "introducing it.\n\n{samples}\n"
-)
+# The settings of a voice the learning agent makes for a user: a pattern graduates after two
+# learns, since a user has few messages, the gate stays on, and the model judges nothing, so
+# that a run pays for the learning alone. The owner's choice, 12 December 2026.
+LEARNING = Settings(name="learning", graduate_after=2, graduation="automatic", judgments=0)
+
+# How the core words a candidate skipped because the gate's model failed, in `Consolidated.skipped`.
+GATE_FAILED = "the replay gate's model failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,8 +77,8 @@ class Agent(Protocol):
         """Write the task's text for the message."""
         ...
 
-    def learn(self, message: Message, before: str, after: str) -> None:
-        """Take in the user's edit of what was written for the message."""
+    def learn(self, message: Message, before: str, after: str) -> Usage:
+        """Take in the user's edit of what was written for the message; return what it used."""
         ...
 
 
@@ -86,8 +99,9 @@ class Cold:
             text, text, completion.usage, draft_model=completion.model, model=completion.model
         )
 
-    def learn(self, message: Message, before: str, after: str) -> None:
+    def learn(self, _message: Message, _before: str, _after: str) -> Usage:
         """Learn nothing: the cold answer is the baseline."""
+        return Usage()
 
 
 class InVoice:
@@ -109,27 +123,11 @@ class InVoice:
 
     def answer(self, task: Task, message: Message) -> Answer:
         """Rewrite the cold answer in the voice; a failure keeps the cold answer and its usage."""
-        cold = self.cold.answer(task, message)
-        workspace = MemoryWorkspace({DOCUMENT: cold.text})
-        try:
-            written = rewrite_in_place(
-                DOCUMENT, voice=self.voice, model=self.model, workspace=workspace, now=self.now()
-            )
-        except (ModelError, WritingError) as error:
-            raise UnfinishedError(
-                str(error), usage=cold.usage + error.usage, draft=cold.text
-            ) from error
-        return Answer(
-            written.baseline.text.strip(),
-            cold.text,
-            cold.usage + written.usage,
-            draft_model=cold.model,
-            model=written.baseline.model,
-            rewritten=True,
-        )
+        return _rewritten(self.cold.answer(task, message), self.voice, self.model, self.now())
 
-    def learn(self, message: Message, before: str, after: str) -> None:
-        """Learn nothing yet: the voice stays as it was given."""
+    def learn(self, _message: Message, _before: str, _after: str) -> Usage:
+        """Learn nothing: the voice stays as it was given."""
+        return Usage()
 
 
 class Samples:
@@ -153,29 +151,111 @@ class Samples:
         samples = self.samples.get(message.source)
         if not samples:
             return cold
-        system = SAMPLES.format(
-            samples=tagged("samples", "\n".join(tagged("sample", text) for text in samples))
-        )
-        prompt = rewrite_prompt(cold.text)
         try:
-            completion = self.model.complete(system=system, prompt=prompt)
-        except ModelError as error:
+            completion = after_samples(cold.text, samples=samples, model=self.model)
+        except (ModelError, WritingError) as error:
             raise UnfinishedError(
                 str(error), usage=cold.usage + error.usage, draft=cold.text
             ) from error
-        usage = cold.usage + completion.usage
-        if not completion.text.strip():
-            raise UnfinishedError("the rewrite came back empty", usage=usage, draft=cold.text)
         return Answer(
             completion.text.strip(),
             cold.text,
-            usage,
+            cold.usage + completion.usage,
             draft_model=cold.model,
             model=completion.model,
             rewritten=True,
         )
 
-    def learn(self, message: Message, before: str, after: str) -> None:
+    def learn(self, message: Message, before: str, after: str) -> Usage:
         """Keep the user's revision as a sample of their writing."""
         if after != before:
             self.samples[message.source].append(after)
+        return Usage()
+
+
+class Learning:
+    """A cold agent's answer, rewritten in a voice learned from the user's own edits.
+
+    Each user has a voice of their own, made by `store_for` the first time their name comes up,
+    with `LEARNING` as its settings. Until the voice holds something, the cold answer goes as it
+    is. Each edit is learned with `learn_from_texts`, the package's own verb, and with graduation
+    automatic the patterns in it graduate into the rules as the voice's settings say, the replay
+    gate included; the next answer is rewritten under what graduated.
+    """
+
+    def __init__(
+        self,
+        cold: Cold,
+        model: Model,
+        store_for: Callable[[str], VoiceStore],
+        *,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        """Rewrite the cold agent's answers in each user's voice, and learn, with this model."""
+        self.cold = cold
+        self.model = model
+        self.store_for = store_for
+        self.now = now
+
+    def answer(self, task: Task, message: Message) -> Answer:
+        """Rewrite the cold answer in the user's voice, once it holds something.
+
+        A voice that can't be made or read fails the answer, with the cold draft kept.
+        """
+        cold = self.cold.answer(task, message)
+        try:
+            voice = self.store_for(message.source).load()
+        except (VoiceFormatError, OSError) as error:
+            raise UnfinishedError(str(error), usage=cold.usage, draft=cold.text) from error
+        if not system_prompt(voice):
+            return cold
+        return _rewritten(cold, voice, self.model, self.now())
+
+    def learn(self, message: Message, before: str, after: str) -> Usage:
+        """Learn the user's edit into their voice; an edit that changed nothing teaches nothing.
+
+        A learn that fails raises its `LearningError`, with what it used. So does one whose
+        consolidation failed, or whose replay gate lost a candidate to a failing model: the learn
+        kept the pair, and the voice learned nothing from it, which a run has to know.
+        """
+        if after == before:
+            return Usage()
+        try:
+            store = self.store_for(message.source)
+        except OSError as error:
+            raise LearningError(f"the user's voice can't be made: {error}") from error
+        learned = learn_from_texts(
+            before,
+            after,
+            store=store,
+            now=self.now(),
+            context={"source": message.source},
+            model=self.model,
+        )
+        problems = [learned.unconsolidated] if learned.unconsolidated is not None else []
+        if learned.consolidated is not None:
+            problems += [
+                f"{phrase}: {why}"
+                for phrase, why in learned.consolidated.skipped
+                if why.startswith(GATE_FAILED)
+            ]
+        if problems:
+            raise LearningError("; ".join(problems), usage=learned.usage)
+        return learned.usage
+
+
+def _rewritten(cold: Answer, voice: Voice, model: Model, now: datetime) -> Answer:
+    try:
+        written = in_voice(cold.text, voice=voice, model=model, now=now)
+    except (ModelError, WritingError) as error:
+        raise UnfinishedError(
+            str(error), usage=cold.usage + error.usage, draft=cold.text
+        ) from error
+    return Answer(
+        written.baseline.text.strip(),
+        cold.text,
+        cold.usage + written.usage,
+        draft_model=cold.model,
+        model=written.baseline.model,
+        rewritten=True,
+    )

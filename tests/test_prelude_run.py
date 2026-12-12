@@ -11,6 +11,7 @@ from voice_eval.prelude.failures import UnfinishedError
 from voice_eval.prelude.run import Record, run, summarize
 from voice_eval.prelude.tasks import SUMMARIZATION, Message, Task
 from voice_eval.prelude.user import Edit
+from voice_learner.core.learning import LearningError
 from voice_learner.core.writing import WritingError
 from voice_learner.ports.model import ModelRefusedError, Usage
 
@@ -41,9 +42,10 @@ class Agent:
             rewritten=message.article != "Review 0.",
         )
 
-    def learn(self, message: Message, before: str, after: str) -> None:
-        """Keep the edit."""
+    def learn(self, message: Message, before: str, after: str) -> Usage:
+        """Keep the edit, for nothing."""
         self.learned.append((message.article, before, after))
+        return Usage()
 
 
 @dataclass
@@ -178,3 +180,62 @@ def test_a_record_names_its_row_and_can_leave_its_article_out() -> None:
     assert (without["source"], without["row"]) == ("imdb", 41)
     expected = hashlib.sha256(b"A whole review.").hexdigest()[:16]
     assert record.fingerprint == without["fingerprint"] == expected
+
+
+def test_what_learning_used_counts_as_the_writers() -> None:
+    @dataclass
+    class Learner(Agent):
+        def learn(self, message: Message, before: str, after: str) -> Usage:
+            """Bill the learn."""
+            super().learn(message, before, after)
+            return Usage(output_tokens=11)
+
+    records = list(run(SUMMARIZATION, MESSAGES, Learner(), User()))
+    assert records[1].writer == Usage(output_tokens=14)
+    assert records[1].learning is None
+
+
+def test_a_learn_that_fails_is_recorded_and_the_message_keeps_its_cost() -> None:
+    @dataclass
+    class Failing(Agent):
+        def learn(self, message: Message, _before: str, _after: str) -> Usage:
+            """Fail on the second message, with what the learn used."""
+            if message.article == "Review 1.":
+                raise LearningError("the pairs can't be recorded: No space", usage=Usage(1))
+            return Usage()
+
+    records = list(run(SUMMARIZATION, MESSAGES, Failing(), User()))
+    assert records[1].learning == "the pairs can't be recorded: No space"
+    assert (records[1].cost, records[1].error) == (2, None)
+    assert records[1].writer == Usage(input_tokens=1, output_tokens=3)
+    assert records[2].learning is None
+    assert summarize(records).unlearned == 1
+
+
+def test_a_model_failing_in_a_learn_is_recorded_the_same_way() -> None:
+    @dataclass
+    class Failing(Agent):
+        def learn(self, _message: Message, _before: str, _after: str) -> Usage:
+            """Fail as the gate's model would."""
+            raise ModelRefusedError("refused", usage=Usage(output_tokens=2))
+
+    records = list(run(SUMMARIZATION, MESSAGES, Failing(), User()))
+    assert [record.learning for record in records] == ["refused", "refused", "refused"]
+    assert records[0].error is None
+    assert records[0].writer == Usage(output_tokens=5)
+
+
+def test_learn_failures_in_a_row_stop_the_run_too() -> None:
+    @dataclass
+    class Failing(Agent):
+        def learn(self, _message: Message, _before: str, _after: str) -> Usage:
+            """Fail every learn."""
+            raise LearningError("the pairs can't be recorded: No space")
+
+    many = [
+        Message(source="imdb", preference="question answering style", article=f"Review {n}.")
+        for n in range(6)
+    ]
+    records = list(run(SUMMARIZATION, many, Failing(), User()))
+    assert len(records) == 3
+    assert all(record.learning is not None for record in records)

@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -10,9 +11,12 @@ import pytest
 import fake_claude
 import run_prelude
 from fakes import FakeModel
+from voice_eval.prelude.agents import LEARNING
 from voice_eval.prelude.sources import Source
 from voice_learner.adapters.claude import DEFAULT_MODEL, ClaudeModel
 from voice_learner.adapters.claude_code import ClaudeCodeModel
+from voice_learner.adapters.voice_folder import VoiceFolder
+from voice_learner.core.voice import parse_settings
 from voice_learner.ports.model import Model, ModelRejectedError, ModelUnavailableError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -457,3 +461,80 @@ def test_claude_code_is_the_subscriptions_model_with_its_default_effort(
     assert isinstance(default, ClaudeCodeModel)
     assert isinstance(other, ClaudeCodeModel)
     assert (default.effort, other.effort) == ("medium", None)
+
+
+def test_a_learning_run_keeps_a_voice_per_user_and_learns_their_edits(tmp_path: Path) -> None:
+    voices = tmp_path / "voices"
+    summary = tmp_path / "summary.md"
+    args = ["--task", "summarization", "--count", "10", "--out", str(tmp_path / "r.jsonl")]
+    code = run_prelude.main(
+        [*args, "--learn", str(voices), "--summary", str(summary)],
+        model_for=lambda name: FakeModel(answers=revising, name=name),
+        voice_model=lambda settings: FakeModel(answers=revising, name=f"voice:{settings.name}"),
+        rows=rows,
+    )
+    assert code == 0
+    folders = sorted(path.parent for path in voices.rglob("voice.toml"))
+    assert len(folders) == 5
+    names = set()
+    for folder in folders:
+        settings = parse_settings((folder / "voice.toml").read_text(), default_name="x")
+        names.add(settings.name)
+        assert settings == replace(LEARNING, name=settings.name)
+        # A revision past recognition is a paragraph cut and a paragraph added: two pairs.
+        assert len((folder / "pairs.jsonl").read_text().splitlines()) == 2
+    assert len(names) == 5
+    assert any("/" in name for name in names)
+    assert all("/" not in folder.name for folder in folders)
+    text = summary.read_text()
+    assert f"## PRELUDE: summarization, learning a voice per user in {voices}" in text
+    # Each user has two messages: the first goes cold, and the voice holds nothing by the second.
+    assert "| Rewritten | 0 |" in text
+    assert f"| Rewriter | {DEFAULT_MODEL} |" in text
+    assert "| Learning failed | 0 |" in text
+
+
+def test_a_learning_run_wont_write_into_a_folder_that_exists(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    voices = tmp_path / "voices"
+    voices.mkdir()
+    args = ["--task", "email", "--count", "4", "--out", str(tmp_path / "r.jsonl")]
+    assert main([*args, "--learn", str(voices)]) == 1
+    assert "exists" in capsys.readouterr().err
+    assert not (tmp_path / "r.jsonl").exists()
+
+
+def test_learning_and_a_voice_dont_go_together(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(["--task", "email", "--out", "r.jsonl", "--samples", "--learn", str(tmp_path / "v")])
+    assert stopped.value.code == 2
+    assert "not allowed with" in capsys.readouterr().err
+
+
+def test_a_learning_run_that_cant_start_leaves_no_voices_folder(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    voices = tmp_path / "voices"
+    args = ["--task", "email", "--count", "1", "--out", str(tmp_path / "r.jsonl")]
+    assert main([*args, "--learn", str(voices)]) == 1
+    assert not voices.exists()
+    assert capsys.readouterr().err
+
+
+def test_two_users_whose_names_read_the_same_as_folders_get_folders_of_their_own(
+    tmp_path: Path,
+) -> None:
+    store_for = run_prelude.voices(tmp_path / "voices")
+    first = store_for("a/b")
+    second = store_for("a-b")
+    third = store_for("a/b")
+    assert isinstance(first, VoiceFolder)
+    assert isinstance(second, VoiceFolder)
+    assert isinstance(third, VoiceFolder)
+    assert first.path != second.path
+    assert first.path == third.path
+    assert first.load().settings.name == "a/b"
+    assert second.load().settings.name == "a-b"

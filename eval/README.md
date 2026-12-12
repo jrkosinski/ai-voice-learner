@@ -13,7 +13,7 @@ etc... The user judges what the agent wrote against its preference and, when it 
 rewrites it to suit. The cost is the edit distance between the agent's text and the user's, in
 tokens. A lower cost means the user had less to change.
 
-There are three agents, and each of the others differs from `Cold` only by a rewrite:
+There are four agents, and each of the others differs from `Cold` only by a rewrite:
 
 - `Cold` is the model's answer to PRELUDE's task prompt, the baseline
 - `InVoice` rewrites a cold answer in a voice with `rewrite_in_place`, the package's own verb, cut
@@ -24,10 +24,17 @@ There are three agents, and each of the others differs from `Cold` only by a rew
   that names none gets. It's the comparison the project's claim rests on, that edits teach more
   than samples. A user's first answer goes cold, with no samples to go on; the summary counts the
   answers rewritten
+- `Learning` is the package as a learner. Each user gets a voice folder of their own, empty at the
+  start, with the settings `LEARNING` in `voice_eval/prelude/agents.py` names: graduation
+  automatic, the replay gate on, the model's judging off, and a pattern graduating sooner than a
+  person's voice would have it, since a user has few messages. After each message the user's edit
+  is learned with `learn_from_texts`, and what graduates into the rules rewrites the next answer,
+  as `InVoice` does. Until the voice holds something, the answer goes cold. What the learning
+  used, the gate's calls, counts as the writer's: a learner's expense is part of its cost, as
+  PRELUDE counted CIPHER's. A learn that fails is recorded on its message, which keeps its cost
 
 The user is the article's source: each source's user is one person, as the package keeps one voice
-per person. The learner will plug into each agent's `learn`, which the loop calls with the user's
-edit after every message.
+per person. The loop calls each agent's `learn` with the user's edit after every message.
 
 ```sh
 uv run --group eval python eval/run_prelude.py --task summarization --count 200 --seed 0 \
@@ -38,7 +45,14 @@ uv run --group eval python eval/run_prelude.py --task email --voice examples/voi
 
 uv run --group eval python eval/run_prelude.py --task email --samples \
     --out runs/email-samples-0.jsonl
+
+uv run --group eval python eval/run_prelude.py --task email --learn runs/email-voices-0 \
+    --out runs/email-learning-0.jsonl
 ```
+
+`--learn FOLDER` keeps the users' voices under the folder, one each, named for the source with a
+dash where its name has a slash, and won't write into a folder that exists; the voices are there to
+read after the run.
 
 Each message's record goes into `--out` as one line of JSON as soon as it's done: the source, the
 preference, the article, the cold answer, the answer, the user's verdict and edit, the cost, the
@@ -56,7 +70,9 @@ the same article.
 task's sources and stops, calling no model.
 
 Every message takes one call to the writer for the cold answer, up to two more for a voice (the
-rewrite and the cut pass) or one for samples, and one or two to the user. The models run on the
+rewrite and the cut pass) or one for samples, and one or two to the user. A learning run adds what
+each learn takes: nothing for most, and the replay gate's rewrites when a pattern comes up for
+graduation. The models run on the
 person's Claude subscription through Claude Code (`--backend subscription`, the default) and count
 against its usage limit; a long run can reach it. `--backend api` runs them on an API key instead. A
 first run downloads every source whole before it draws its sample; the Elsevier corpus is a zip of
@@ -66,8 +82,8 @@ installed: its host turns Python's own requests away.
 ### In GitHub Actions
 
 The Eval workflow runs the benchmark from the Actions tab, by hand only. Its form takes the task (or
-both, as two jobs), the backend (the subscription unless changed), a voice folder in the repo or
-samples, the count (20 unless changed), the seed and the models. The records go up as an artifact,
+both, as two jobs), the backend (the subscription unless changed), a voice folder in the repo,
+samples or a learned voice per user, the count (20 unless changed), the seed and the models. The records go up as an artifact,
 `prelude-<task>`, without their articles, since artifacts on a public repo are public; each record
 has the article's row and a fingerprint of it instead. The summary goes on the run's page, even for
 a run that breaks off. The data sets are cached after the first run of each task, and read from the
@@ -104,8 +120,8 @@ These differ:
 - **The latest samples.** PRELUDE's in-context baselines showed the five past examples most like
   the article, by embedding. `Samples` shows the user's latest five
 - **The user is known.** PRELUDE's agents had to work out which user an article went to. Here
-  `Samples`, and the learner after it, keep each source's user apart. `Cold` has no use for it.
-  CIPHER needs the same knowledge for a fair comparison
+  `Samples` and `Learning` keep each source's user apart. `Cold` has no use for it. CIPHER needs
+  the same knowledge for a fair comparison
 - **Claude plays the user**, Claude Opus 5.5 unless `--user-model` names another. PRELUDE used
   GPT-4 for the user and the agent. The numbers here don't compare with the paper's; CIPHER gets
   rerun under this user for the comparison
@@ -168,3 +184,43 @@ inside a git repo, the one mined or any other:
 
 There: `train.jsonl` and `test.jsonl` in the package's pair format, and `report.md`, the counts
 with examples to spot-check. Each run writes the set afresh. Only counts are printed.
+
+### Scoring the Held-Out Edits
+
+```sh
+uv run python eval/run_past_edits.py --rules examples/voices/default
+```
+
+The voice is built first: a copy of the rules the folder holds (the owner's, in the example voice,
+which were learned by hand from the same edits; a voice that starts from nothing is the
+`--rules` of an empty folder), the training pairs learned into it oldest first with
+`learn_from_texts`, and one consolidation with the model, for the replay gate: what the edits show
+often enough graduates into the rules. A learn with no reason asks the model nothing, and the model
+judges nothing in this voice; the run pays for the gate and the rewrites alone.
+
+Each held-out pair, a draft the model wrote and what the writer made of it, is then scored three
+ways in PRELUDE's cost, tokens of edit distance:
+
+- **cold**: the draft as it came, against the writer's version
+- **in the voice**: the draft rewritten in the built voice with `rewrite_in_place`, cut pass
+  included, against the writer's version
+- **after samples**: the draft rewritten after the writer's latest revisions in the training set,
+  as many as `Samples` keeps, against the writer's version
+
+The writer's version answers the cold draft, not the rewrite: nobody edited the rewrite. A rewrite
+pays for every token it changed that the writer would have left, as well as for what it left that
+the writer changed; the measure is conservative for the voice and the samples alike. A cost
+under the cold one means the rewrite moved the draft toward the writer's version by more than it
+moved it elsewhere.
+
+The run goes in a folder named for the time under the set's `runs/`, or in `--out`, never inside a
+git repo: `voice/`, the voice as built, to read; `trials.jsonl`, one line per held-out pair the
+moment it's done, with the three texts and costs; and `summary.md`, the means over the pairs every
+arm finished, with what graduated and what the gate vetoed. `--summary FILE` adds the summary to
+another file too. A rewrite that fails is recorded on its arm and the other arm still runs; three
+pairs in a row with a failure stop the run.
+
+## The Numbers
+
+`RESULTS.md` beside this file keeps every number measured, dated, with the run's settings, and
+CIPHER's published numbers beside them with what keeps the two from comparing.

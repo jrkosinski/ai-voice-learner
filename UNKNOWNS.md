@@ -4,6 +4,33 @@ What's open, newest first, dated.
 
 ## 2026-12-12
 
+- **The learned pairs changed nothing in the past-edits voice.** Across 92 paragraph edits, no word
+  was swapped or cut often enough to come up for graduation at the example voice's threshold, and
+  the voice scored is the hand-learned rules. Whether a lower threshold, or the rules code can't
+  check once the model's verdicts narrow and retire them, would let the learner earn some of the
+  number is the next thing to measure
+- **The held-out version answers the cold draft, not the rewrite.** The past-edits cost charges a
+  rewrite for every change the writer would have left, with no one to re-edit the rewrite. A
+  simulated owner, as PRELUDE's user is, would measure the rewrite on its own terms, at the price
+  of trusting a model to play the owner
+- **Fourteen held-out pairs.** The curated set is what `learn-tone` kept as examples; one pair moves
+  the mean. The set grows as the owner edits, and the number should be read again when it has
+- **The samples arm shows five paragraphs from other documents.** PRELUDE's `Samples` shows a
+  user's whole revised texts of the same task; the past-edits samples are the latest five training
+  paragraphs, about whatever they were about. A fairer samples arm might pick the five most like
+  the draft, as PRELUDE's baselines did by embedding
+- **The PRELUDE learning run hasn't been paid for.** `Learning` is built and tested on fakes. Its
+  voices graduate after two learns, the owner's guess for a user with forty messages; the first run
+  says whether that's too eager, too slow, or whether the gate vetoes what two learns teach. The
+  consolidation after every learn can run the gate several times per user over a run
+- **The past-edits voice consolidates once, at the end.** A voice lived in would consolidate as it
+  learned, with automatic graduation, and the gate would replay fewer past edits each time; the
+  one-shot build may graduate the same patterns, or not. Nothing graduated this time, which left
+  the question unasked
+- **CIPHER's numbers are read off a paper, not rerun.** Means per message from the paper's
+  cumulative costs, under GPT-4 and 200 rounds over three seeds, beside 20-message, one-seed runs
+  under Claude. The comparison that counts, CIPHER under this port's user, waits for the paper
+  phase
 - **One call over every rule is coarse.** Live, the model passed "Two things are missing here, and
   the first is decisive" under the framing rule, which bans that sentence by example, while finding
   the overclaim, the sweeping negative and the AI markers in the same paragraph. A call per rule, or

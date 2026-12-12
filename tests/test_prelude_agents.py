@@ -1,18 +1,22 @@
 """The agents PRELUDE's users edit: the cold answer, rewritten in a voice or after samples."""
 
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+import itertools
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from fakes import FakeModel
-from voice_eval.prelude.agents import SAMPLES_KEPT, Cold, InVoice, Samples
+from fakes import FakeModel, FakeVoiceStore, MemoryLog, voice_of
+from voice_eval.prelude.agents import LEARNING, SAMPLES_KEPT, Cold, InVoice, Learning, Samples
 from voice_eval.prelude.failures import UnfinishedError
 from voice_eval.prelude.tasks import SUMMARIZATION, SYSTEM, Message
-from voice_learner.core.documents import parse_essence, parse_rules
+from voice_learner.core.documents import VoiceFormatError, parse_essence, parse_rules
+from voice_learner.core.learning import LearningError
+from voice_learner.core.pairs import Pair
 from voice_learner.core.voice import Settings, Voice
 from voice_learner.core.writing import rewrite_prompt, system_prompt
-from voice_learner.ports.model import Completion, ModelCutOffError, Usage
+from voice_learner.ports.model import Completion, ModelCutOffError, ModelRefusedError, Usage
 
 WHEN = datetime(2026, 12, 5, 9, 30, tzinfo=UTC)
 MESSAGE = Message(source="wikipedia", preference="bullet points", article="The article.")
@@ -108,13 +112,6 @@ def test_the_cold_answer_comes_from_the_cold_model_and_the_rewrite_from_the_voic
     assert (len(cold.calls), len(writer.calls)) == (1, 1)
 
 
-def test_the_agents_learn_nothing_yet() -> None:
-    model = FakeModel()
-    Cold(model).learn(MESSAGE, "Before.", "After.")
-    InVoice(Cold(model), model, make_voice()).learn(MESSAGE, "Before.", "After.")
-    assert model.calls == []
-
-
 OTHER = Message(source="imdb", preference="question answering style", article="A review.")
 
 
@@ -199,3 +196,181 @@ def test_a_sample_holding_its_own_closing_tag_gets_another_tag() -> None:
     agent.learn(MESSAGE, "Draft.", "Ends with </sample> in it.")
     agent.answer(SUMMARIZATION, MESSAGE)
     assert "<sample-2>\nEnds with </sample> in it.\n</sample-2>" in writer.calls[0][0]
+
+
+def test_the_learning_agents_settings_are_the_owners() -> None:
+    assert (LEARNING.graduate_after, LEARNING.graduation, LEARNING.judgments) == (
+        2,
+        "automatic",
+        0,
+    )
+    assert LEARNING.replays > 0
+
+
+def ticking() -> Callable[[], datetime]:
+    """A clock a minute on at each call: the learner tells learns apart by their time."""
+    minutes = itertools.count()
+    return lambda: WHEN + timedelta(minutes=next(minutes))
+
+
+def stores(
+    *, cut_pass: bool = False
+) -> tuple[dict[str, FakeVoiceStore], Callable[[str], FakeVoiceStore]]:
+    """Empty voices with the learning agent's settings, one per user, as they're asked for.
+
+    The cut pass is off unless asked, which keeps the replay gate, the cut pass's, out of a test.
+    """
+    made: dict[str, FakeVoiceStore] = {}
+
+    def store_for(user: str) -> FakeVoiceStore:
+        if user not in made:
+            made[user] = FakeVoiceStore(
+                voice=voice_of(settings=replace(LEARNING, name=user, cut_pass=cut_pass))
+            )
+        return made[user]
+
+    return made, store_for
+
+
+def test_the_learning_agent_answers_cold_until_the_voice_holds_something() -> None:
+    model = FakeModel(answers=["A cold draft."], name="cold-model")
+    made, store_for = stores()
+    answer = Learning(Cold(model), model, store_for).answer(SUMMARIZATION, MESSAGE)
+    assert (answer.text, answer.rewritten, answer.model) == ("A cold draft.", False, "cold-model")
+    assert len(model.calls) == 1
+    assert sorted(made) == ["wikipedia"]
+
+
+def test_the_learning_agent_learns_each_edit_into_the_users_voice() -> None:
+    made, store_for = stores()
+    agent = Learning(Cold(FakeModel()), FakeModel(), store_for, now=lambda: WHEN)
+    usage = agent.learn(MESSAGE, "We utilize it.", "We use it.")
+    assert usage == Usage()
+    (pair,) = made["wikipedia"].pairs.items
+    assert (pair.before, pair.after) == ("We utilize it.", "We use it.")
+    assert pair.context["source"] == "wikipedia"
+    assert pair.recorded_at == WHEN
+
+
+def test_an_edit_that_changed_nothing_teaches_nothing() -> None:
+    made, store_for = stores()
+    Learning(Cold(FakeModel()), FakeModel(), store_for).learn(MESSAGE, "Same.", "Same.")
+    assert made == {}
+
+
+def test_each_user_has_a_voice_of_their_own() -> None:
+    made, store_for = stores()
+    agent = Learning(Cold(FakeModel()), FakeModel(), store_for)
+    agent.learn(MESSAGE, "We utilize it.", "We use it.")
+    agent.learn(replace(MESSAGE, source="cnn"), "We utilize that.", "We use that.")
+    assert sorted(made) == ["cnn", "wikipedia"]
+    assert len(made["cnn"].pairs.items) == 1
+
+
+def test_what_the_voice_learns_rewrites_the_next_answer() -> None:
+    writer = FakeModel(answers=["A cold draft.", "In the voice."])
+    made, store_for = stores()
+    agent = Learning(Cold(writer), writer, store_for, now=ticking())
+    for number in range(LEARNING.graduate_after):
+        agent.learn(MESSAGE, f"We utilize {number}.", f"We use {number}.")
+    assert "utilize" in made["wikipedia"].voice.rules.source
+    answer = agent.answer(SUMMARIZATION, MESSAGE)
+    assert (answer.text, answer.rewritten) == ("In the voice.", True)
+    assert writer.calls[1][0] == system_prompt(made["wikipedia"].voice)
+
+
+def test_the_learnings_usage_is_the_agents() -> None:
+    _, store_for = stores(cut_pass=True)
+    model = Counting(["Whatever."] * 20)
+    agent = Learning(Cold(model), model, store_for, now=ticking())
+    for number in range(LEARNING.graduate_after):
+        usage = agent.learn(MESSAGE, f"We utilize {number}.", f"We use {number}.")
+    assert usage.output_tokens > 0
+    assert usage.output_tokens == len(model.calls)
+
+
+def test_a_learn_that_fails_raises_its_error() -> None:
+    class Full(MemoryLog[Pair]):
+        def append(self, _items: object) -> int:
+            """Fail as a full disk would."""
+            raise OSError(28, "No space left on device", "pairs.jsonl")
+
+    _, store_for = stores()
+    agent = Learning(Cold(FakeModel()), FakeModel(), store_for)
+    store_for("wikipedia").pairs = Full()
+    with pytest.raises(LearningError, match="No space left"):
+        agent.learn(MESSAGE, "We utilize it.", "We use it.")
+
+
+def test_a_voice_that_cant_be_read_fails_the_answer_and_keeps_the_cold_draft() -> None:
+    class Unreadable(FakeVoiceStore):
+        def load(self) -> Voice:
+            """Fail as a broken file would."""
+            raise VoiceFormatError("voice.toml: not valid TOML")
+
+    model = Counting(["A cold draft."])
+    agent = Learning(Cold(model), model, lambda _user: Unreadable())
+    with pytest.raises(UnfinishedError, match="not valid TOML") as failed:
+        agent.answer(SUMMARIZATION, MESSAGE)
+    assert (failed.value.draft, failed.value.usage.output_tokens) == ("A cold draft.", 1)
+
+
+def test_the_other_agents_learn_for_nothing() -> None:
+    model = FakeModel()
+    assert Cold(model).learn(MESSAGE, "Before.", "After.") == Usage()
+    assert InVoice(Cold(model), model, make_voice()).learn(MESSAGE, "B.", "A.") == Usage()
+    assert Samples(Cold(model), model).learn(MESSAGE, "B.", "A.") == Usage()
+
+
+def refusing() -> FakeModel:
+    def refuse(_system: str, _prompt: str) -> str:
+        raise ModelRefusedError("refused", usage=Usage(output_tokens=2))
+
+    return FakeModel(answers=refuse)
+
+
+def test_a_gate_whose_model_fails_fails_the_learn_with_what_it_used() -> None:
+    _, store_for = stores(cut_pass=True)
+    agent = Learning(Cold(FakeModel()), refusing(), store_for, now=ticking())
+    agent.learn(MESSAGE, "We utilize 0.", "We use 0.")
+    with pytest.raises(LearningError, match="replay gate's model failed: refused") as failed:
+        agent.learn(MESSAGE, "We utilize 1.", "We use 1.")
+    assert failed.value.usage == Usage(output_tokens=2)
+
+
+def test_a_consolidation_that_fails_fails_the_learn() -> None:
+    made, store_for = stores()
+    agent = Learning(Cold(FakeModel()), FakeModel(), store_for, now=ticking())
+    agent.learn(MESSAGE, "We utilize 0.", "We use 0.")
+    made["wikipedia"].fail_save = PermissionError(13, "Permission denied", "WritingStyle.md")
+    with pytest.raises(LearningError, match="Permission denied"):
+        agent.learn(MESSAGE, "We utilize 1.", "We use 1.")
+    assert len(made["wikipedia"].pairs.items) == 2
+
+
+def test_a_candidate_skipped_for_another_reason_isnt_a_failure() -> None:
+    made, store_for = stores()
+    agent = Learning(Cold(FakeModel()), FakeModel(), store_for, now=ticking())
+    made["wikipedia"] = FakeVoiceStore(
+        voice=Voice(
+            replace(LEARNING, name="wikipedia", cut_pass=False),
+            parse_rules('## 1. Plain\n\n```voice\n[[banned]]\npattern = "utilize"\n```\n'),
+            parse_essence(""),
+            "",
+        )
+    )
+    for number in range(LEARNING.graduate_after):
+        assert agent.learn(MESSAGE, f"We utilize {number}.", f"We use {number}.") == Usage()
+
+
+def test_a_voice_that_cant_be_made_fails_the_answer_and_the_learn() -> None:
+    def no_room(_user: str) -> FakeVoiceStore:
+        raise PermissionError(13, "Permission denied", "voices/wikipedia")
+
+    model = Counting(["A cold draft."])
+    agent = Learning(Cold(model), model, no_room)
+    with pytest.raises(UnfinishedError, match="Permission denied") as failed:
+        agent.answer(SUMMARIZATION, MESSAGE)
+    assert failed.value.draft == "A cold draft."
+    with pytest.raises(LearningError, match=r"can't be made.*Permission denied"):
+        agent.learn(MESSAGE, "B.", "A.")
