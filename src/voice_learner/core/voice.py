@@ -14,6 +14,7 @@ from voice_learner.core.documents import ClaimData, Document, RuleData, VoiceFor
 
 GRADUATE_AFTER = 3
 REPLAYS = 4
+JUDGMENTS = 20
 GRADUATIONS = ("manual", "automatic")
 
 
@@ -30,8 +31,10 @@ class Settings:
     `read_reasons` switches the model's reading of the words in a reason; with it off, words are
     kept with the pairs and tags alone are acted on. `graduation` says when candidates graduate into
     the rules: `manual`, when asked, or `automatic`, after every learn. `replays` is how many past
-    edits the replay gate rewrites for each candidate; 0 switches the gate off. Every mechanism has
-    a switch, for the ablation that measures what each one adds.
+    edits the replay gate rewrites for each candidate; 0 switches the gate off. `judgments` is how
+    many edits and paragraphs a recount asks the model to judge against the rules code can't check;
+    0 switches the judging off. Every mechanism has a switch, for the ablation that measures what
+    each one adds.
     """
 
     name: str
@@ -42,6 +45,7 @@ class Settings:
     read_reasons: bool = True
     graduation: str = "manual"
     replays: int = REPLAYS
+    judgments: int = JUDGMENTS
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +81,9 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
     if not isinstance(name, str) or not name.strip():
         raise VoiceFormatError("name must be text with a character in it")
     learning = _table(
-        table, "learning", {"graduate_after", "read_reasons", "graduation", "replays"}
+        table,
+        "learning",
+        {"graduate_after", "read_reasons", "graduation", "replays", "judgments"},
     )
     graduate_after = learning.get("graduate_after", GRADUATE_AFTER)
     if type(graduate_after) is not int or graduate_after < 1:
@@ -94,6 +100,9 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
     replays = learning.get("replays", REPLAYS)
     if type(replays) is not int or replays < 0:
         raise VoiceFormatError("replays must be a whole number, 0 or more")
+    judgments = learning.get("judgments", JUDGMENTS)
+    if type(judgments) is not int or judgments < 0:
+        raise VoiceFormatError("judgments must be a whole number, 0 or more")
     return Settings(
         name=name,
         graduate_after=graduate_after,
@@ -103,6 +112,7 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
         read_reasons=read_reasons,
         graduation=graduation,
         replays=replays,
+        judgments=judgments,
     )
 
 

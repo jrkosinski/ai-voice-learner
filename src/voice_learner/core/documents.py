@@ -186,6 +186,13 @@ class Section[D]:
     data: D
     block: tuple[int, int] | None = None
 
+    def without_block(self) -> str:
+        """The section as the person wrote it, heading included, the `voice` block taken out."""
+        if self.block is None:
+            return self.text
+        start, end = self.block
+        return _without_block(self.text, start, end)
+
 
 @dataclass(frozen=True)
 class Document[D]:

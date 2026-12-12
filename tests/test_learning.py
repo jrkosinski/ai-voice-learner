@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import FakeModel, FakeVoiceStore, FakeWorkspace, MemoryLog
+from fakes import FakeModel, FakeVoiceStore, FakeWorkspace, MemoryLog, judging, verdicts
 from voice_learner.adapters.voice_folder import VoiceFolder
 from voice_learner.adapters.workspace_folder import FolderWorkspace
 from voice_learner.core.baselines import Baseline, Kind
@@ -22,6 +22,7 @@ from voice_learner.core.documents import (
 )
 from voice_learner.core.evidence import Sample
 from voice_learner.core.graduation import LEARNED, Graduation, Outcome
+from voice_learner.core.judging import Judgment, JudgmentFormatError
 from voice_learner.core.learning import (
     LearningError,
     answer_question,
@@ -257,7 +258,11 @@ EDITED = DRAFT.replace("will genuinely ship", "ships").replace("weekly", "each w
 
 
 def reply(**data: object) -> FakeModel:
-    return FakeModel(answers=[json.dumps(data)])
+    """A model that reads the reason as scripted, then judges whatever it's asked as fine."""
+    scripted = [json.dumps(data)]
+    return FakeModel(
+        answers=lambda _system, prompt: scripted.pop(0) if scripted else verdicts(prompt)
+    )
 
 
 def held(store: FakeVoiceStore) -> list[Pair]:
@@ -1166,3 +1171,165 @@ def test_a_graduations_file_that_cant_be_read_leaves_the_counts_and_candidates()
 
 def voice_with(rules: str) -> Voice:
     return Voice(Settings(name="mine"), parse_rules(rules), parse_essence(""), "")
+
+
+# The model's verdicts on the rules code can't check.
+
+PROSE = "## 1. Say the Thing\n\nDelete the sentence. If no fact disappeared, cut it.\n"
+FRAMED = "Here is the thing: we test it.\n"
+PLAIN = "We test it.\n"
+
+
+def framing(tag: str, _title: str) -> bool:
+    return tag == "before"
+
+
+def prose_evidence(store: FakeVoiceStore) -> Evidence:
+    return store.voice.rules.section("Say the Thing").data.evidence
+
+
+def test_a_learn_with_a_model_judges_the_edit_and_counts_the_prose_rule() -> None:
+    store = FakeVoiceStore(voice=voice_with(PROSE))
+    model = judging(framing)
+    learned = learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN, model=model)
+    assert (learned.judged, learned.waiting, learned.uncounted) == (1, 0, None)
+    assert prose_evidence(store) == Evidence(supporting=1)
+    assert [(j.rule, j.breaks) for j in store.judgments.items] == [
+        ("Say the Thing", True),
+        ("Say the Thing", False),
+    ]
+    assert len(model.calls) == 1
+
+
+def test_verdicts_kept_mean_a_recount_asks_nothing_again() -> None:
+    store = FakeVoiceStore(voice=voice_with(PROSE))
+    model = judging(framing)
+    learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN, model=model)
+    counted = recount(store, now=LATER, model=model)
+    assert (counted.judged, counted.waiting) == (0, 0)
+    assert counted.counts["Say the Thing"] == Evidence(supporting=1)
+    assert len(model.calls) == 1
+
+
+def test_without_a_model_the_edits_wait_and_the_learn_says_how_many() -> None:
+    store = FakeVoiceStore(voice=voice_with(PROSE))
+    learned = learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN)
+    assert (learned.judged, learned.waiting, learned.uncounted) == (0, 1, None)
+    assert prose_evidence(store) == Evidence()
+    assert recount(store, now=LATER).waiting == 1
+
+
+def test_the_cap_judges_so_many_a_recount_and_the_rest_wait_for_the_next() -> None:
+    settings = Settings(name="mine", judgments=1)
+    store = FakeVoiceStore(voice=Voice(settings, parse_rules(PROSE), parse_essence(""), ""))
+    model = judging(framing)
+    before = "Here is one: we ship.\n\nHere is two: we test.\n"
+    after = "We ship.\n\nWe test.\n"
+    learned = learn_from_texts(before, after, store=store, now=WHEN, model=model)
+    assert (learned.judged, learned.waiting) == (1, 1)
+    assert prose_evidence(store) == Evidence(supporting=1)
+    counted = recount(store, now=LATER, model=model)
+    assert (counted.judged, counted.waiting) == (1, 0)
+    assert prose_evidence(store) == Evidence(supporting=2)
+    assert len(model.calls) == 2
+
+
+def test_judgments_at_zero_switches_the_judging_off_and_nothing_waits() -> None:
+    settings = Settings(name="mine", judgments=0)
+    store = FakeVoiceStore(voice=Voice(settings, parse_rules(PROSE), parse_essence(""), ""))
+    model = judging(framing)
+    learned = learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN, model=model)
+    assert (learned.judged, learned.waiting) == (0, 0)
+    assert model.calls == []
+
+
+def test_a_model_that_fails_leaves_the_learn_done_and_the_edits_waiting() -> None:
+    class Down:
+        def complete(self, **_kwargs: str) -> Completion:
+            raise ModelUnavailableError("overloaded", usage=Usage(input_tokens=4))
+
+    store = FakeVoiceStore(voice=voice_with(PROSE))
+    learned = learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN, model=Down())
+    assert learned.added == 1
+    assert (learned.judged, learned.waiting) == (0, 1)
+    assert learned.uncounted is not None
+    assert "overloaded" in learned.uncounted
+    assert learned.usage == Usage(input_tokens=4)
+
+
+def test_a_verdict_that_cant_be_read_is_reported_and_nothing_is_kept_from_it() -> None:
+    store = FakeVoiceStore(voice=voice_with(PROSE))
+    learned = learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN, model=FakeModel(["???"]))
+    assert learned.uncounted is not None
+    assert "can't be read" in learned.uncounted
+    assert store.judgments.items == []
+
+
+def test_a_rule_rewritten_is_judged_again_and_its_counts_start_over() -> None:
+    store = FakeVoiceStore(voice=voice_with(PROSE))
+    model = judging(framing)
+    learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN, model=model)
+    assert prose_evidence(store) == Evidence(supporting=1)
+    store.voice = replace(
+        store.voice, rules=parse_rules(PROSE.replace("cut it", "it was scaffolding"))
+    )
+    assert recount(store, now=LATER).waiting == 1
+    assert prose_evidence(store) == Evidence()
+    counted = recount(store, now=LATER, model=judging(False))
+    assert (counted.judged, counted.waiting) == (1, 0)
+    assert prose_evidence(store) == Evidence()
+    assert len(store.judgments.items) == 4
+
+
+def test_judgments_that_cant_be_kept_count_this_once_and_say_so() -> None:
+    class Full(MemoryLog[Judgment]):
+        def append(self, _items: object) -> int:
+            raise PermissionError(13, "Permission denied", "judgments.jsonl")
+
+    store = FakeVoiceStore(voice=voice_with(PROSE), judgments=Full())
+    learned = learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN, model=judging(framing))
+    assert learned.uncounted is not None
+    assert "verdicts can't be kept" in learned.uncounted
+    assert prose_evidence(store) == Evidence(supporting=1)
+
+
+def test_judgments_that_cant_be_read_count_as_none_and_say_so() -> None:
+    class Broken(MemoryLog[Judgment]):
+        def read(self) -> list[Judgment]:
+            raise JudgmentFormatError("judgments.jsonl, line 1: not valid JSON")
+
+    store = FakeVoiceStore(voice=voice_with(PROSE), judgments=Broken())
+    learned = learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN)
+    assert learned.uncounted is not None
+    assert "judgments can't be read" in learned.uncounted
+    assert learned.waiting == 1
+
+
+def test_an_answer_and_a_consolidation_judge_too() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED + "\n" + PROSE.replace("## 1.", "## 2.")))
+    question = asked(store)
+    model = judging(framing)
+    answered = answer_question(
+        question.id, Reason(tags=frozenset({"tone"})), store=store, now=LATER, model=model
+    )
+    assert (answered.judged, answered.waiting) == (1, 0)
+    assert prose_evidence(store) == Evidence(supporting=1)
+    learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN)
+    done = consolidate(store, now=LATER, model=model)
+    assert (done.judged, done.waiting) == (1, 0)
+    assert prose_evidence(store) == Evidence(supporting=2)
+
+
+def test_the_samples_are_judged_as_own_writing(tmp_path: Path) -> None:
+    folder = tmp_path / "voice"
+    (folder / "samples").mkdir(parents=True)
+    (folder / "WritingStyle.md").write_text(PROSE, encoding="utf-8")
+    (folder / "samples" / "a.md").write_text("Here is a thing.\n\nA thing.\n", encoding="utf-8")
+    store = VoiceFolder(folder)
+    model = judging(lambda _tag, _title: True)
+    counted = recount(store, now=LATER, model=model)
+    assert (counted.judged, counted.waiting) == (2, 0)
+    assert counted.counts["Say the Thing"] == Evidence(own=2)
+    assert (folder / "judgments.jsonl").exists()
+    assert len(store.judgments.read()) == 2
+    assert "own = 2" in (folder / "WritingStyle.md").read_text(encoding="utf-8")

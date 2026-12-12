@@ -14,13 +14,18 @@ rule if the answer went against it, and for nothing on that rule otherwise. One 
 before and after, counts once however often it's recorded. A Markdown sample is read as Markdown,
 and a text sample (`.txt`) as plain paragraphs between blank lines.
 
+The rules code can't check are counted the same way from the model's verdicts
+(`voice_learner.core.judging`): a text the model judged to break a rule is a find for it, beside
+whatever code found. An edit counts for or against such a rule only once both its texts are judged,
+and a paragraph of own writing once it is; the rest wait, and the counts grow as the verdicts come.
+
 The counts come from the whole record every time, never added to one learn at a time: a rule edited,
-a pair let in by an answer and a sample added are all counted the same way. A rule code can't check
-keeps the counts it has, for the model to judge.
+a pair let in by an answer, a sample added and a verdict given are all counted the same way.
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -28,8 +33,11 @@ from dataclasses import dataclass, replace
 from voice_learner.core.checks import check
 from voice_learner.core.documents import Document, Evidence, RuleData
 from voice_learner.core.hunks import paragraphs
-from voice_learner.core.pairs import Pair
+from voice_learner.core.pairs import ID_LENGTH, Pair
 from voice_learner.core.voice import Voice
+
+# The entry a model's find is known by, where code's finds are known by the banned entry's place.
+MODEL_ENTRY = -1
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,16 +65,22 @@ def count(
     samples: Iterable[Sample],
     *,
     decided: Mapping[tuple[str, str, str], bool],
+    judged: Mapping[tuple[str, str], bool] | None = None,
+    judged_rules: Iterable[str] = (),
 ) -> dict[str, Evidence]:
-    """The evidence for each rule code can check, from the pairs and the person's samples.
+    """The evidence for each rule, from the pairs, the person's samples and the model's verdicts.
 
     `decided` holds what the answers to questions about broken rules said, by the edit's before,
-    its after and the rule: whether the answer went against the rule.
+    its after and the rule: whether the answer went against the rule. `judged` holds the model's
+    verdicts by the text's hash (`judging.key`) and the rule, and `judged_rules` names the rules
+    the model judges; a text with no verdict on one of them is left out of its count.
     """
+    verdicts = judged or {}
+    model = list(judged_rules)
     checked = [
         section.title
         for section in voice.rules.sections
-        if any(entry.kind != "loose" for entry in section.data.banned)
+        if any(entry.kind != "loose" for entry in section.data.banned) or section.title in model
     ]
     supporting: Counter[str] = Counter()
     against: Counter[str] = Counter()
@@ -77,6 +91,13 @@ def count(
             continue
         seen.add((pair.before, pair.after))
         before, after = _found(voice, pair.before), _found(voice, pair.after)
+        for rule in model:
+            said_before = verdicts.get((key(pair.before), rule)) if pair.before else False
+            said_after = verdicts.get((key(pair.after), rule))
+            if said_before is None or said_after is None:
+                continue
+            before[(rule, MODEL_ENTRY)] += said_before
+            after[(rule, MODEL_ENTRY)] += said_after
         taken_out = {rule for rule, _ in before - after}
         put_in = {rule for rule, _ in after - before}
         for rule in {rule for rule, _ in before + after}:
@@ -90,7 +111,9 @@ def count(
                 against[rule] += rule in put_in
     for sample in samples:
         for paragraph in sample.paragraphs():
-            own.update({rule for rule, _ in _found(voice, paragraph)})
+            broken = {rule for rule, _ in _found(voice, paragraph)}
+            broken |= {rule for rule in model if verdicts.get((key(paragraph), rule))}
+            own.update(broken)
     return {
         title: Evidence(supporting=supporting[title], against=against[title], own=own[title])
         for title in checked
@@ -104,6 +127,11 @@ def with_counts(rules: Document[RuleData], counts: Mapping[str, Evidence]) -> Do
         if data.evidence != evidence:
             rules = rules.with_data(title, replace(data, evidence=evidence))
     return rules
+
+
+def key(text: str) -> str:
+    """The name a text is kept under in a judgment: a hash of it."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:ID_LENGTH]
 
 
 def _found(voice: Voice, text: str) -> Counter[tuple[str, int]]:

@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from voice_learner.adapters.graduation_file import JsonlGraduationLog
+from voice_learner.adapters.judgment_file import JsonlJudgmentLog
 from voice_learner.adapters.pair_file import JsonlPairLog
 from voice_learner.adapters.question_file import JsonlQuestionLog
 from voice_learner.core.documents import (
@@ -29,6 +30,7 @@ EXAMPLES = "EditPatterns.md"
 PAIRS = "pairs.jsonl"
 QUESTIONS = "questions.jsonl"
 GRADUATIONS = "graduations.jsonl"
+JUDGMENTS = "judgments.jsonl"
 SAMPLES = "samples"
 SAMPLE_SUFFIXES = (".md", ".markdown", ".txt")
 
@@ -51,6 +53,7 @@ class VoiceFolder:
         self._pairs = JsonlPairLog(path / PAIRS)
         self._questions = JsonlQuestionLog(path / QUESTIONS)
         self._graduations = JsonlGraduationLog(path / GRADUATIONS)
+        self._judgments = JsonlJudgmentLog(path / JUDGMENTS)
 
     @property
     def pairs(self) -> JsonlPairLog:
@@ -66,6 +69,11 @@ class VoiceFolder:
     def graduations(self) -> JsonlGraduationLog:
         """What became of the voice's candidates, in `graduations.jsonl`."""
         return self._graduations
+
+    @property
+    def judgments(self) -> JsonlJudgmentLog:
+        """The model's verdicts on the voice's texts, in `judgments.jsonl`."""
+        return self._judgments
 
     def load(self) -> Voice:
         """Read the voice, naming the file in any error."""

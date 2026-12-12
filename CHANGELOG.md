@@ -55,6 +55,10 @@ its GitHub release notes.
 - The MCP server, `voice-learner-mcp`: the verbs as tools over stdio for Claude Code or any MCP
   client, with `answer` for the learner's questions and `consolidate` for manual graduation; one or
   more voices, switched by name; the `mcp` SDK as the package's `mcp` extra
+- The model's verdicts for the rules code can't check: each edit and paragraph of own writing
+  judged once against the prose rules and the loose patterns, kept in `judgments.jsonl` and counted
+  into the evidence beside code's finds; `judgments` in `voice.toml` caps how many a recount asks
+  about
 - The README's Claude Code section: the `claude mcp add` line and the `.mcp.json` that start the
   server from the checkout with uv
 

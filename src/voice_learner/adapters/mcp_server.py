@@ -177,6 +177,8 @@ class ConsolidateReport:
     removed: tuple[Phrase, ...]
     skipped: dict[str, str]
     uncounted: str | None
+    judged: int
+    waiting: int
     candidates: tuple[Phrase, ...]
     usage: Usage
 
@@ -190,8 +192,9 @@ class LearnReport:
     stated. `questions` are the ones the edits wait on. `candidates` are the phrases taken out often
     enough to ban, and `removed` the graduates found taken out of the rules. `unchecked` and
     `uncounted` say why the edits weren't checked against the rules or the evidence counted, when
-    they couldn't be. `consolidated` is what the consolidation after the learn did, with the
-    voice's graduation automatic.
+    they couldn't be. `judged` is how many edits and paragraphs the model judged against the rules
+    code can't check, and `waiting` how many still wait. `consolidated` is what the consolidation
+    after the learn did, with the voice's graduation automatic.
     """
 
     pairs: int
@@ -204,6 +207,8 @@ class LearnReport:
     removed: tuple[Phrase, ...]
     unchecked: str | None
     uncounted: str | None
+    judged: int
+    waiting: int
     consolidated: ConsolidateReport | None
     unconsolidated: str | None
     usage: Usage
@@ -213,7 +218,8 @@ class LearnReport:
 class AnswerReport:
     """An answer as kept: the question it answers, how the model read it, and the rule it touched.
 
-    `read_as` is None when the model didn't read the answer: tags alone, or no model.
+    `read_as` is None when the model didn't read the answer: tags alone, or no model. `judged` and
+    `waiting` are the edits and paragraphs the model judged in the recount, and those still waiting.
     """
 
     question: str
@@ -223,6 +229,8 @@ class AnswerReport:
     candidates: tuple[Phrase, ...]
     removed: tuple[Phrase, ...]
     uncounted: str | None
+    judged: int
+    waiting: int
     usage: Usage
 
 
@@ -300,6 +308,8 @@ def _consolidated(done: learning.Consolidated) -> ConsolidateReport:
         _graduates(done.removed),
         dict(done.skipped),
         done.uncounted,
+        done.judged,
+        done.waiting,
         _phrases(done.candidates),
         done.usage,
     )
@@ -317,6 +327,8 @@ def _learned(learned: learning.Learned) -> LearnReport:
         _graduates(learned.removed),
         learned.unchecked,
         learned.uncounted,
+        learned.judged,
+        learned.waiting,
         _consolidated(learned.consolidated) if learned.consolidated is not None else None,
         learned.unconsolidated,
         learned.usage,
@@ -483,6 +495,8 @@ def build(serving: Serving) -> MCPServer:
             _phrases(answered.candidates),
             _graduates(answered.removed),
             answered.uncounted,
+            answered.judged,
+            answered.waiting,
             answered.usage,
         )
 

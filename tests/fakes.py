@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Protocol
@@ -17,11 +19,37 @@ from voice_learner.core.documents import (
 )
 from voice_learner.core.evidence import Sample
 from voice_learner.core.graduation import Graduation
+from voice_learner.core.judging import Judgment
 from voice_learner.core.pairs import Pair
 from voice_learner.core.questions import Answer, Question
 from voice_learner.core.voice import Settings, Voice
 from voice_learner.core.writing import WritingError
 from voice_learner.ports.model import Completion, Usage
+
+TITLES = re.compile(r"^- (.+)$", re.MULTILINE)
+
+
+def verdicts(prompt: str, breaks: Callable[[str, str], bool] | bool = False) -> str:
+    """A model's answer to a judging prompt: for each rule asked, whether each text breaks it.
+
+    `breaks` is one verdict for everything, or a function of the text's tag (`before`, `after` or
+    `text`) and the rule's title.
+    """
+    titles = TITLES.findall(prompt.rsplit("with these titles:", 1)[-1])
+    said = breaks if callable(breaks) else (lambda _tag, _title: breaks)
+    if "<before>" in prompt:
+        return json.dumps(
+            {
+                title: {"before": said("before", title), "after": said("after", title)}
+                for title in titles
+            }
+        )
+    return json.dumps({title: said("text", title) for title in titles})
+
+
+def judging(breaks: Callable[[str, str], bool] | bool = False) -> FakeModel:
+    """A `FakeModel` that judges whatever it's asked, as `verdicts` answers."""
+    return FakeModel(answers=lambda _system, prompt: verdicts(prompt, breaks))
 
 
 @dataclass
@@ -142,7 +170,7 @@ def voice_of(rules: str = "", *, settings: Settings | None = None) -> Voice:
 
 @dataclass
 class FakeVoiceStore:
-    """A `VoiceStore` in memory: the voice, its pairs, questions and samples, and the rules saved.
+    """A `VoiceStore` in memory: the voice, its records and samples, and the rules saved.
 
     Saving refuses rules that weren't read from the voice as it stands, as a folder refuses a file
     changed since it was read; `fail_save` makes it fail as a read-only one would.
@@ -152,6 +180,7 @@ class FakeVoiceStore:
     pairs: MemoryLog[Pair] = field(default_factory=MemoryLog)
     questions: MemoryLog[Question | Answer] = field(default_factory=MemoryLog)
     graduations: MemoryLog[Graduation] = field(default_factory=MemoryLog)
+    judgments: MemoryLog[Judgment] = field(default_factory=MemoryLog)
     saved: list[str] = field(default_factory=list)
     fail_save: Exception | None = None
     writing: list[Sample] = field(default_factory=list)

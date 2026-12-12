@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from fakes import voice_of
 from voice_learner.core.documents import Evidence, parse_rules
-from voice_learner.core.evidence import Sample, count, with_counts
+from voice_learner.core.evidence import Sample, count, key, with_counts
 from voice_learner.core.pairs import Channel, Pair
 
 WHEN = datetime(2026, 12, 8, 9, 30, tzinfo=UTC)
@@ -140,3 +140,82 @@ def test_an_answer_about_a_broken_rule_decides_how_its_edit_counts() -> None:
     assert counted(added, decided=against)["Banned Words"] == Evidence(against=1)
     stands = {(edited.before, edited.after, "Banned Words"): False}
     assert counted(edited, decided=stands)["Banned Words"] == Evidence()
+
+
+# The model's verdicts, for the rules code can't check.
+
+MODEL_RULES = ("Loose Only", "Prose Only")
+
+
+def judged_count(
+    *pairs: Pair, judged: dict[tuple[str, str], bool], samples: tuple[Sample, ...] = ()
+) -> dict[str, Evidence]:
+    return count(
+        voice_of(RULES), pairs, samples, decided={}, judged=judged, judged_rules=MODEL_RULES
+    )
+
+
+def said(text: str, rule: str, breaks: bool) -> tuple[tuple[str, str], bool]:
+    return (key(text), rule), breaks
+
+
+def test_the_rules_the_model_judges_are_counted_too_from_nothing_until_it_judges() -> None:
+    found = judged_count(pair("a", "b"), judged={})
+    assert set(found) == {"Banned Words", "No So", "Loose Only", "Prose Only"}
+    assert found["Prose Only"] == Evidence()
+
+
+def test_an_edit_the_model_says_stopped_breaking_a_rule_counts_for_it_and_the_reverse_against() -> (
+    None
+):
+    judged = dict(
+        [
+            said("Here is the thing.", "Prose Only", True),
+            said("The thing.", "Prose Only", False),
+            said("Here is the thing.", "Loose Only", False),
+            said("The thing.", "Loose Only", True),
+        ]
+    )
+    found = judged_count(pair("Here is the thing.", "The thing."), judged=judged)
+    assert found["Prose Only"] == Evidence(supporting=1)
+    assert found["Loose Only"] == Evidence(against=1)
+
+
+def test_an_edit_counts_on_a_judged_rule_only_once_both_its_texts_are_judged() -> None:
+    judged = dict([said("Here is the thing.", "Prose Only", True)])
+    assert (
+        judged_count(pair("Here is the thing.", "The thing."), judged=judged)["Prose Only"]
+        == Evidence()
+    )
+
+
+def test_an_added_paragraph_the_model_says_breaks_a_rule_is_own_writing_against_it() -> None:
+    judged = dict([said("Added.", "Prose Only", True), said("Fine.", "Prose Only", False)])
+    found = judged_count(pair("", "Added."), pair("", "Fine."), judged=judged)
+    assert found["Prose Only"] == Evidence(own=1)
+
+
+def test_a_sample_paragraph_the_model_says_breaks_a_rule_counts_in_own() -> None:
+    judged = dict([said("On a Tuesday.", "Loose Only", True), said("Fine.", "Loose Only", False)])
+    found = judged_count(
+        judged=judged, samples=(Sample("a.md", "On a Tuesday.\n\nFine.\n\nUnjudged.\n"),)
+    )
+    assert found["Loose Only"] == Evidence(own=1)
+
+
+def test_the_models_find_on_a_mixed_rule_merges_with_codes() -> None:
+    judged = dict(
+        [
+            said("It genuinely works.", "Banned Words", False),
+            said("It works, on an ordinary Tuesday.", "Banned Words", True),
+        ]
+    )
+    found = count(
+        voice_of(RULES),
+        [pair("It genuinely works.", "It works, on an ordinary Tuesday.")],
+        (),
+        decided={},
+        judged=judged,
+        judged_rules=("Banned Words",),
+    )
+    assert found["Banned Words"] == Evidence(supporting=1, against=1)
