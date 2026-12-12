@@ -55,6 +55,9 @@ its GitHub release notes.
 - The MCP server, `voice-learner-mcp`: the verbs as tools over stdio for Claude Code or any MCP
   client, with `answer` for the learner's questions and `consolidate` for manual graduation; one or
   more voices, switched by name; the `mcp` SDK as the package's `mcp` extra
+- The README's chart and example: `eval/chart.py` draws the past-edits means as an SVG for each
+  color scheme from a run's trials, and `eval/draft_example.py` drafts one request cold and in a
+  voice; both committed under `docs/` and shown at the top of the README
 - The eval's learner: PRELUDE run against a voice learned per user from their edits, with the
   learning's expense counted, and a writer's held-out past edits scored cold, in the voice learned
   from the rest of them and after samples of their writing; the numbers kept dated in

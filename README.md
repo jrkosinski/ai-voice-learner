@@ -7,6 +7,67 @@ they threw away: each time a person changes what the model wrote, the before and
 the model's instinct was wrong. Voice Learner keeps those pairs, finds the patterns in them, and
 turns the patterns that hold up into rules the next draft follows.
 
+## The Numbers So Far
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/past-edits-dark.svg">
+  <img alt="Edit cost on 14 held-out pairs, mean tokens: 11.8 for the cold draft, 8.6 in the voice, 13.5 after samples" src="docs/past-edits-light.svg" width="640">
+</picture>
+
+The owner's own corrections, held out from the edits the voice was learned from: how many tokens
+stand between what the model wrote and what the owner made of it, as the draft came, rewritten in
+the voice, and rewritten after five samples of the owner's writing. The voice cost less than the
+cold draft on nine pairs of fourteen; the samples cost more on eight. `eval/RESULTS.md` has every
+number, dated, with its settings and its caveats, and CIPHER's published numbers beside them.
+
+## An Example
+
+One request, drafted by Claude Opus 5.5 cold and then in the example voice, the owner's, through
+the package's `draft_into`; both as they came, on 12 December 2026 (`docs/example.md`).
+
+> Write a short proposal to the team, around 150 words, to replace the Monday status meeting with a written update that everyone posts by 10am. Make the case, and say what changes for people from next week.
+
+**Cold:**
+
+> **Proposal: replace the Monday status meeting with a written update**
+>
+> I'd like us to drop the Monday status meeting and post written updates instead.
+>
+> Most of the meeting is each of us reporting in turn while everyone else listens. Little of it needs a live conversation, and anyone who is away misses it entirely. A written update takes a few minutes to write and less to read, and it leaves a record we can search later. It also gives us back an uninterrupted Monday morning.
+>
+> From next week:
+>
+> - The Monday meeting comes off the calendar.
+> - Everyone posts an update in the team channel by 10am on Monday, covering what you finished last week, what you're working on this week, and anything blocking you.
+> - Read the others' updates before noon, and reply in thread if you can help.
+> - If something needs discussion, set up a short call with only the people involved.
+>
+> Let's try it for four weeks, then decide whether to keep it. If you have concerns, please tell me before Monday.
+
+**In the voice:**
+
+> # Replace the Monday Status Meeting With a Written Update
+>
+> I propose we drop the Monday status meeting and each post a written update by 10am instead.
+>
+> Most of the meeting is people taking turns reporting while everyone else waits. Reading the same updates takes a few minutes, and you can do it when it suits you. Anyone who's out on Monday can catch up later, and we'll have a record to search.
+>
+> We do lose the quick back-and-forth. When an update raises a question, reply to it; if it needs a conversation, set up a call with the people involved.
+>
+> From Monday, December 14:
+>
+> - The status meeting comes off the calendar
+> - Everyone posts an update in the team channel by 10am
+> - Each update covers what you finished last week, what you're doing this week and where you're stuck
+> - Everyone reads the updates and replies where they can help
+>
+> I suggest we try it for a month, then decide whether to keep it. If you see a problem with this, tell me before Monday.
+
+The voice's rules show where the two part: a Title Case heading, bullets with no end punctuation,
+the loss named before the list, "where you're stuck" for "anything blocking you". On a request
+this short the two drafts share most of their sentences; the rules are about what the model gets
+wrong, and a plain note gives it little room to.
+
 ## Status
 
 Nothing works end to end yet. Built so far: the tooling, CI and the release pipeline; the pair, the
@@ -381,7 +442,7 @@ learns from that user's edits as the run goes, on a machine or by hand from the 
 second set mines a writer's own edits from a repo's history and scores the held-out ones against
 the voice learned from the rest; the set stays private, and only its numbers are published.
 `eval/README.md` says how to run both and where the port departs from the paper; `eval/RESULTS.md`
-keeps the numbers, dated.
+keeps the numbers, dated, and `eval/chart.py` draws the chart above from a run's trials.
 
 ## Development
 

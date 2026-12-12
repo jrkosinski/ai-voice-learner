@@ -224,3 +224,30 @@ pairs in a row with a failure stop the run.
 
 `RESULTS.md` beside this file keeps every number measured, dated, with the run's settings, and
 CIPHER's published numbers beside them with what keeps the two from comparing.
+
+### The Chart
+
+```sh
+uv run python eval/chart.py --trials <run>/trials.jsonl
+```
+
+The README's chart is drawn from a past-edits run's trials: the mean of each arm over the pairs
+every arm finished, as three bars, in `docs/past-edits-light.svg` and `docs/past-edits-dark.svg`
+for the README's `<picture>`. The chart holds the means and the count alone; the trials quote the
+owner's writing and stay where they are. The SVG follows the house data-viz specs: one hue for
+one series, bars no thicker than 24px with a rounded data end, every bar labelled with its name
+and value, text in the text inks, no legend and no gridlines. `--date` sets the date drawn under
+the title. Redraw it when a run worth showing lands, and commit the two files with the README that
+describes them.
+
+### The Example
+
+```sh
+uv run python eval/draft_example.py --voice examples/voices/default \
+    --request "A short note to the team: the release moves to Wednesday." --out docs/example.md
+```
+
+The README's example is one request drafted cold, the model's answer with no system prompt, and
+drafted in a voice through `draft_into`, cut pass and all; the two go into a Markdown page with the
+request and the models. It takes two or three calls. A plain request gives the voice little to
+change, and a draft is one draw of the model: pick a request with room in it, and paste what came.
