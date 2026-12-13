@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import fields
 
 from voice_learner.core.voice import Settings
 
@@ -32,6 +33,19 @@ def toml(settings: Settings) -> str:
         f"judgments = {settings.judgments}",
     ]
     return "\n".join(lines) + "\n"
+
+
+def switched_off(settings: Settings) -> list[str]:
+    """The settings that switch a mechanism off, in the order `Settings` has them.
+
+    A switch that's false, and a count at 0: the replay gate's `replays`, the model's `judgments`.
+    """
+    off: list[str] = []
+    for field in fields(settings):
+        value = getattr(settings, field.name)
+        if value is False or (type(value) is int and value == 0):
+            off.append(field.name)
+    return off
 
 
 def _text(value: str) -> str:

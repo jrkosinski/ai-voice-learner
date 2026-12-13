@@ -58,6 +58,7 @@ def test_a_run_builds_the_voice_scores_the_held_out_pairs_and_writes_it_all_down
     assert "## Past Edits: 1 held-out pair" in summary
     assert "| Training pairs learned | 3 |" in summary
     assert "| Graduated | utilize |" in summary
+    assert "| Switched off | judgments |" in summary
     assert "| Mean cost, cold | 1.0 |" in summary
     assert "| Mean cost, in the voice | 0.0 |" in summary
     assert "| Mean cost, after samples | 0.0 |" in summary
@@ -83,6 +84,8 @@ def test_the_voice_built_keeps_the_rules_folders_switches(tmp_path: Path) -> Non
     switches = (settings.cut_pass, settings.read_reasons, settings.ask_broken_rules)
     assert switches == (False, False, False)
     assert (settings.count_bans, settings.count_swaps) == (False, False)
+    switched = "cut_pass, read_reasons, ask_broken_rules, count_bans, count_swaps, judgments"
+    assert f"| Switched off | {switched} |" in (out / "summary.md").read_text()
 
 
 def test_the_summary_can_go_to_another_file_too(tmp_path: Path) -> None:

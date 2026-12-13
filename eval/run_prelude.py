@@ -43,7 +43,7 @@ from voice_eval.prelude.run import STOP_AFTER, Record, Summary, run, summarize
 from voice_eval.prelude.sources import Row, Source
 from voice_eval.prelude.tasks import TASKS, Task, sample
 from voice_eval.prelude.user import SimulatedUser
-from voice_eval.settings import toml
+from voice_eval.settings import switched_off, toml
 from voice_learner.adapters.claude import DEFAULT_MODEL
 from voice_learner.adapters.voice_folder import SETTINGS, VoiceFolder
 from voice_learner.core.voice import Settings, Voice
@@ -197,7 +197,8 @@ def markdown(
     """The run's summary and settings as a Markdown section, for a CI job's summary.
 
     The models named are those that wrote, from the records, which can include a fallback; the
-    ones asked for stand in when nothing was written.
+    ones asked for stand in when nothing was written. A run in a voice, or one learning voices,
+    names the settings it had switched off.
     """
     agent = (
         f"in the voice at {args.voice}"
@@ -221,6 +222,9 @@ def markdown(
         rewrites = [record.model for record in records if record.rewritten]
         rows.append(("Rewritten", str(summary.rewritten)))
         rows.append(("Rewriter", _models(rewrites, asked)))
+    if voice or args.learn:
+        settings = voice.settings if voice else LEARNING
+        rows.append(("Switched off", ", ".join(switched_off(settings)) or "none"))
     if args.learn:
         rows.append(("Learning failed", str(summary.unlearned)))
     rows += [

@@ -313,9 +313,10 @@ each report says how many, and 0 switches the judging off, the asking and the co
 The counts are taken again from the whole record after every learn, every answer and every
 consolidation, judging first when there's a model, and saved when they change; `recount` does it on
 its own. Samples that can't be read are left out, and the edits counted without them.
-`count_bans = false` under `[learning]` stops code counting: the rules code alone checks read
-nothing until it's on again, and the model's verdicts still count. `docs/decisions/0018` and
-`docs/decisions/0022` say why.
+`count_bans = false` under `[learning]` stops code counting: only the person's answers about
+broken rules and the model's verdicts count. A count that falls to nothing goes from the rule's
+`voice` block on the next learn, as the model's do with `judgments = 0`, and comes back with the
+switch. `docs/decisions/0018` and `docs/decisions/0022` say why.
 
 ## Word Swaps and Cuts
 
@@ -332,8 +333,8 @@ is a candidate: a phrase the voice could ban, with what the person wrote in its 
 alternatives. One a rule bans already is a candidate only for an alternative its rules lack that
 reached the threshold itself. A learn, an answer and `recount` report the candidates and graduate
 none of them: graduating them is consolidation's job. `count_swaps = false` under `[learning]`
-stops the counting: no phrase is a candidate, and nothing graduates. `docs/decisions/0019` says
-why.
+switches the candidates off: no phrase is offered, and none graduates. The words are still tallied,
+for the graduates a person takes out of the rules. `docs/decisions/0019` says why.
 
 ## Graduation
 

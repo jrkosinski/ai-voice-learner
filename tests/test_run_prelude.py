@@ -235,6 +235,7 @@ def test_a_run_adds_a_summary_in_markdown_where_its_asked(tmp_path: Path) -> Non
     assert "| Mean cost | 0.0 |" in text
     assert f"| Writer | {DEFAULT_MODEL} |" in text
     assert "| Seed | 3 |" in text
+    assert "Switched off" not in text
 
 
 def test_a_voice_runs_summary_names_the_voice(tmp_path: Path) -> None:
@@ -243,6 +244,7 @@ def test_a_voice_runs_summary_names_the_voice(tmp_path: Path) -> None:
     args = ["--task", "summarization", "--count", "5", "--voice", str(voice)]
     main([*args, "--out", str(tmp_path / "r.jsonl"), "--summary", str(summary)])
     assert f"## PRELUDE: summarization, in the voice at {voice}" in summary.read_text()
+    assert "| Switched off | none |" in summary.read_text()
 
 
 def test_fetching_only_reads_every_source_and_writes_nothing(
@@ -476,6 +478,7 @@ def test_a_learning_run_keeps_a_voice_per_user_and_learns_their_edits(tmp_path: 
         rows=rows,
     )
     assert code == 0
+    assert "| Switched off | judgments |" in summary.read_text()
     folders = sorted(path.parent for path in voices.rglob("voice.toml"))
     assert len(folders) == 5
     names = set()

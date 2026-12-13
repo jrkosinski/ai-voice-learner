@@ -32,7 +32,7 @@ class Settings:
     kept with the pairs and tags alone are acted on. `ask_broken_rules` switches the question an
     edit with no reason files when it breaks a rule; with it off, the edit is learned from at once.
     `count_bans` switches code's counts of the evidence for what the rules ban. `count_swaps`
-    switches the counts of the words swapped and cut; with it off, no phrase is a candidate.
+    switches the candidates from the words swapped and cut; with it off, no phrase is one.
     `graduation` says when candidates graduate into the rules: `manual`, when asked, or `automatic`,
     after every learn. `replays` is how many past edits the replay gate rewrites for each candidate;
     0 switches the gate off. `judgments` is how many edits and paragraphs a recount asks the model

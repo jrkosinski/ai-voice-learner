@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from voice_eval.settings import toml
+from voice_eval.settings import switched_off, toml
 from voice_learner.core.documents import VoiceFormatError
 from voice_learner.core.voice import Settings, parse_settings
 
@@ -30,6 +30,12 @@ def test_every_setting_reads_back() -> None:
         judgments=0,
     )
     assert parse_settings(toml(settings), default_name="other") == settings
+
+
+def test_the_switches_off_are_named_in_the_settings_order() -> None:
+    assert switched_off(Settings(name="mine")) == []
+    off = Settings(name="mine", cut_pass=False, count_swaps=False, replays=0, judgments=0)
+    assert switched_off(off) == ["cut_pass", "count_swaps", "replays", "judgments"]
 
 
 def test_a_name_with_a_quote_in_it_is_kept_whole() -> None:

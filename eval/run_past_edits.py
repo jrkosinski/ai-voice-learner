@@ -44,7 +44,7 @@ from voice_eval.past_edits.harness import (
     summarize,
     trials,
 )
-from voice_eval.settings import toml
+from voice_eval.settings import switched_off, toml
 from voice_learner.adapters.claude import DEFAULT_MODEL
 from voice_learner.adapters.pair_file import JsonlPairLog
 from voice_learner.adapters.voice_folder import ESSENCE, EXAMPLES, RULES, SETTINGS, VoiceFolder
@@ -122,7 +122,7 @@ def main(argv: list[str], *, voice_model: Callable[[Settings], Model] | None = N
                 done.append(trial)
     finally:
         summary = summarize(done)
-        text = markdown(summary, built, done, args, model=settings.model or DEFAULT_MODEL)
+        text = markdown(summary, built, done, args, settings=settings)
         (out / "summary.md").write_text(text, encoding="utf-8")
         if args.summary:
             with args.summary.open("a", encoding="utf-8") as file:
@@ -132,9 +132,14 @@ def main(argv: list[str], *, voice_model: Callable[[Settings], Model] | None = N
 
 
 def markdown(
-    summary: Summary, built: Built, done: Sequence[Trial], args: argparse.Namespace, *, model: str
+    summary: Summary,
+    built: Built,
+    done: Sequence[Trial],
+    args: argparse.Namespace,
+    *,
+    settings: Settings,
 ) -> str:
-    """The run's summary and settings as a Markdown section."""
+    """The run's summary and settings as a Markdown section, the switches it had off among them."""
     rewriters = [trial.voice_model for trial in done] + [trial.samples_model for trial in done]
     rows = [
         ("Rules", str(args.rules)),
@@ -148,7 +153,8 @@ def markdown(
         ("Mean cost, cold", _mean(summary.cold)),
         ("Mean cost, in the voice", _mean(summary.voice)),
         ("Mean cost, after samples", _mean(summary.samples)),
-        ("Rewriter", _models(rewriters, model)),
+        ("Rewriter", _models(rewriters, settings.model or DEFAULT_MODEL)),
+        ("Switched off", ", ".join(switched_off(settings)) or "none"),
         ("Backend", args.backend),
         ("Writer's tokens", _tokens(built.usage + summary.writer)),
     ]

@@ -19,11 +19,12 @@ edit whose after breaks a rule its before kept files a question too, unless the 
 `ask_broken_rules` is off.
 
 The rules are saved first, the questions next, and the pairs last: pairs are never in the record
-without the questions they wait on. A reason that can't be read, or a rule or a question that
-can't be saved, records nothing, and the learn can be tried again. Until the pairs are recorded,
-the voice is read only when a reason's words are read or the edits are checked against its rules.
-A voice that can't be read stops a learn whose reason needs it; otherwise the pairs are recorded
-unchecked, and the learn says why. Counting the evidence afterwards reads it again.
+without the questions they wait on. A reason that can't be read, or a rule or a question that can't
+be saved, records nothing, and the learn can be tried again. Until the pairs are recorded, the voice
+is read only when a reason's words are read, or for a learn with no reason, whose edits are checked
+against its rules when its settings say to. A voice that can't be read stops a learn whose reason
+needs it; otherwise the pairs are recorded unchecked, and the learn says why. Counting the evidence
+afterwards reads it again.
 
 `answer_question` takes the person's answer to a question as a reason, read the same way, and
 `learnable` gives the pairs the learner learns from: every pair but the one-offs and those waiting

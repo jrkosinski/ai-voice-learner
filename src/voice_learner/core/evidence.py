@@ -22,8 +22,8 @@ and a paragraph of own writing once it is; the rest wait, and the counts grow as
 The counts come from the whole record every time, never added to one learn at a time: a rule edited,
 a pair let in by an answer, a sample added and a verdict given are all counted the same way.
 
-With the voice's `count_bans` off, code finds nothing, and only the model's verdicts count: the
-rules code alone checks read nothing until it's on again.
+With the voice's `count_bans` off, code finds nothing, and only the person's answers and the
+model's verdicts count: an answer counts as it says on the rule it was asked about, found or not.
 """
 
 from __future__ import annotations
@@ -89,6 +89,10 @@ def count(
     against: Counter[str] = Counter()
     own: Counter[str] = Counter()
     seen: set[tuple[str, str]] = set()
+    answered: dict[tuple[str, str], set[str]] = {}
+    if not voice.settings.count_bans:
+        for before_text, after_text, rule in decided:
+            answered.setdefault((before_text, after_text), set()).add(rule)
     for pair in pairs:
         if (pair.before, pair.after) in seen or not pair.after:
             continue
@@ -103,7 +107,8 @@ def count(
             after[(rule, MODEL_ENTRY)] += said_after
         taken_out = {rule for rule, _ in before - after}
         put_in = {rule for rule, _ in after - before}
-        for rule in {rule for rule, _ in before + after}:
+        found = {rule for rule, _ in before + after}
+        for rule in found | answered.get((pair.before, pair.after), set()):
             verdict = decided.get((pair.before, pair.after, rule))
             if verdict is not None:
                 against[rule] += verdict

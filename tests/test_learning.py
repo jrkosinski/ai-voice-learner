@@ -621,6 +621,19 @@ def test_an_answer_that_says_the_rule_is_wrong_counts_against_it() -> None:
     assert held(store) == []
 
 
+def test_with_the_bans_uncounted_an_answer_that_the_rule_is_wrong_still_counts() -> None:
+    store = settled(count_bans=False)
+    question = asked(store)
+    answer_question(
+        question.id,
+        Reason(text="genuinely is fine here"),
+        store=store,
+        now=LATER,
+        model=reply(reading="against"),
+    )
+    assert evidence(store) == Evidence(against=1)
+
+
 def asked(store: FakeVoiceStore) -> Question:
     learned = learn_from_texts("We ship.\n", "We genuinely ship.\n", store=store, now=WHEN)
     return learned.questions[0]
