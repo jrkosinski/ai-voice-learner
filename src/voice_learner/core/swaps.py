@@ -16,7 +16,7 @@ A phrase counts once a learn, however many paragraphs take it out and in however
 renamed across a document is one decision, and a habit shows across learns. A learn is the pairs
 recorded at one time, through one channel, with one context and one reason. One edit, the same
 text before and after, counts once however often the record holds it, in the earliest learn that
-holds it; the counts come out the same whatever order the record is read in. A learn puts a phrase
+holds it; the counts come out the same whatever order the learns are read in. A learn puts a phrase
 back when the person wrote it anywhere in it: in a run of words they put in, of any length, or in a
 paragraph they added.
 
@@ -196,12 +196,14 @@ def _tally(pairs: Iterable[Pair]) -> _Tally:
     return _Tally(list(learns.values()), taken, swapped, cut, written_as)
 
 
-def _order(pair: Pair) -> tuple[datetime, str, str, str, str, str]:
-    """Where a pair falls in the record read in time order, its learn and texts breaking ties."""
+def _order(pair: Pair) -> tuple[datetime, str, str, str]:
+    """Where a pair's learn falls in the record read in time order, the rest of it breaking ties.
+
+    Within a learn the record's own order stands: the order of the document it was learned from.
+    """
     reason = pair.reason
     why = "" if reason is None else repr((reason.text, sorted(reason.tags)))
-    context = repr(sorted(pair.context.items()))
-    return (pair.recorded_at, pair.channel.value, why, context, pair.before, pair.after)
+    return (pair.recorded_at, pair.channel.value, why, repr(sorted(pair.context.items())))
 
 
 @dataclass(slots=True)

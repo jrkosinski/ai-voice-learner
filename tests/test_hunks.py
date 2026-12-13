@@ -141,6 +141,32 @@ def test_an_empty_list_item_is_no_paragraph() -> None:
     assert hunks("Intro.\n\n1. \n", "Intro.\n") == []
 
 
+@pytest.mark.parametrize(
+    "item", ["1.", "+", "-", "*", "2)", "+ 1. ", "- + ", "1. # ", "+ ---", "+ |"]
+)
+def test_an_item_with_no_words_is_no_paragraph_whatever_its_marker(item: str) -> None:
+    assert paragraphs(f"Intro.\n\n{item}\n") == ["Intro."]
+    assert hunks("Intro.\n\n1. \n", f"Intro.\n\n{item}\n") == []
+
+
+@pytest.mark.parametrize("marker", ["-", "*", "+", "1."])
+def test_the_text_indented_under_an_empty_item_is_the_items(marker: str) -> None:
+    assert paragraphs(f"{marker} \n    more text\n") == ["more text"]
+
+
+def test_each_item_of_a_numbered_list_is_a_paragraph() -> None:
+    assert paragraphs("1. a\n2. b\n3. c\n") == ["a", "b", "c"]
+    assert paragraphs("1. a\n2. \n3. c\n") == ["a", "c"]
+    before = "1. We plan.\n2. The team ships it.\n3. We rest.\n"
+    after = before.replace("ships it", "ships it weekly")
+    assert hunks(before, after) == [Hunk("The team ships it.", "The team ships it weekly.")]
+
+
+def test_a_number_in_a_paragraph_starts_no_item() -> None:
+    assert paragraphs("We ship in\n2026. Then we rest.\n") == ["We ship in 2026. Then we rest."]
+    assert paragraphs("We ship in\n2.\n") == ["We ship in 2."]
+
+
 def test_front_matter_never_closed_is_read_as_text() -> None:
     assert paragraphs("---\ntitle: notes\n") == ["title: notes"]
 
@@ -184,6 +210,8 @@ fragments = [
     "+ ",
     "1. ",
     "2) ",
+    "3.",
+    "+",
     "> ",
     "    ",
     "```",

@@ -3,8 +3,10 @@
 A text is split into paragraphs first, each on one line. Headings are paragraphs of their own, and
 so is each list item, in a quote or out of one. Code (fenced, or indented outside a list), tables,
 comments and front matter aren't prose, and aren't paragraphs. A comment's line keeps the prose
-after it. Only a bullet or a `1.` starts a list item in the middle of a paragraph; another number
-there is a line of the paragraph wrapped, as Markdown has it.
+after it. In a list, any bullet or number starts an item. Outside one, only a bullet or a `1.`
+starts a list item in the middle of a paragraph; another number there is a line of the paragraph
+wrapped, as Markdown has it. An item with no words, a marker alone or one holding only markup, is
+no paragraph.
 
 The paragraphs that stayed in place are left aside. Of the rest, a paragraph found again word for
 word only moved, one for one, and is no hunk. What's left is paired by how alike the words are, in
@@ -27,7 +29,7 @@ WINDOW = 100
 
 FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 QUOTE = re.compile(r"\s*(?:>\s?)+")
-ITEM = re.compile(r"\s*(?:([-*+])|(\d+)[.)])\s+")
+ITEM = re.compile(r"\s*(?:([-*+])|(\d+)[.)])(?:\s+|$)")
 HEADING = re.compile(r" {0,3}(#{1,6})(?:\s+|$)")
 CLOSING_HASHES = re.compile(r"\s+#+\s*$")
 UNDERLINE = re.compile(r"\s*(?:=+|-+)\s*")
@@ -126,16 +128,20 @@ def paragraphs(text: str, *, headings: bool = True, quotes: bool = True) -> list
             if headings and title:
                 found.append(title)
             continue
-        if not stripped or stripped.startswith("|") or set(stripped) <= set("-*_ "):
+        if not stripped or stripped.startswith("|") or _thematic_break(stripped):
             close()
             continue
         item = ITEM.match(line)
-        if item and (not current or item.group(1) or item.group(2) == "1"):
+        # An item with no words: a marker alone, or one holding only another marker or markup.
+        empty = item is not None and not paragraphs(line[item.end() :])
+        if empty and (in_list or not current):
+            close()
+            in_list = True
+            continue
+        if item and not empty and (in_list or not current or item.group(1) or item.group(2) == "1"):
             close()
             in_list = True
             stripped = line[item.end() :].strip()
-            if not stripped:
-                continue  # an empty item is no paragraph
         elif not current and indent == 0:
             in_list = False
         current.append(stripped)
@@ -210,6 +216,11 @@ def _best_pairs(old: list[str], new: list[str]) -> list[tuple[int, int]]:
 def _words(text: str) -> list[str]:
     """A paragraph's words, in any case, without their punctuation."""
     return WORD.findall(text.lower())
+
+
+def _thematic_break(stripped: str) -> bool:
+    """Whether a line is a thematic break: three or more of `-`, `*` or `_`, spaces between."""
+    return set(stripped) <= set("-*_ ") and len(stripped.replace(" ", "")) >= 3
 
 
 def _front_matter_end(lines: list[str]) -> int:
