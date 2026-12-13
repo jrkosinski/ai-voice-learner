@@ -4,15 +4,20 @@ The system saves the rules (layer 2) and the essence (layer 3) whole, and keeps 
 saved (`VoiceStore.written_rules`). What differs between that copy and the document as read is the
 person's. Each section they edited, added or took out is a pair (`Channel.LAYER_EDIT`), whole, its
 context naming the layer and the section; the system's own changes in memory on top of the read
-aren't theirs. A section the person edited or added is pinned, the sign that it's theirs: the system
-doesn't change a pinned rule's bans (`voice_learner.core.graduation`). A pin the person took off
-stays off, and a section that ends inside an open code block can't take one.
+aren't theirs.
+
+A section the person edited or added is pinned, the sign that it's theirs: the system doesn't
+change a pinned rule's bans (`voice_learner.core.graduation`). A section with `pinned = false` is
+one they handed back, and an edit doesn't pin it. A pin they took off is written as
+`pinned = false` in its place, and stays off. A section that ends inside an open code block can't
+take either.
 
 With no copy, the system has never saved the document, and all of it is the person's: every
-section is pinned, and nothing is recorded, as there's no before to compare with.
+section is pinned, but those they marked `pinned = false`, and nothing is recorded, as there's no
+before to compare with.
 
-Sections are matched by title, and the preamble isn't compared. Line endings and the blank lines at
-a section's end don't count as an edit.
+Sections are matched by title, and the preamble isn't compared. A heading's number doesn't count as
+an edit, and neither do line endings or the white space at the ends of lines.
 """
 
 from __future__ import annotations
@@ -39,7 +44,7 @@ ESSENCE = "3"
 class Noticed[D]:
     """The person's edits to a document: the document with them pinned, the pairs, what was pinned.
 
-    `pinned` holds the titles pinned now, not those pinned already.
+    `pinned` holds the titles pinned now, not those pinned already or handed back.
     """
 
     document: Document[D]
@@ -51,7 +56,9 @@ def notice_rules(
     rules: Document[RuleData], written: str | None, *, now: datetime
 ) -> Noticed[RuleData]:
     """The person's edits to the rules since the system saved `written`, and the rules pinned."""
-    return _notice(rules, written, parse_rules, RULES, now, lambda data: replace(data, pinned=True))
+    return _notice(
+        rules, written, parse_rules, RULES, now, lambda data, to: replace(data, pinned=to)
+    )
 
 
 def notice_essence(
@@ -59,7 +66,7 @@ def notice_essence(
 ) -> Noticed[ClaimData]:
     """The person's edits to the essence since the system saved `written`, and the claims pinned."""
     return _notice(
-        essence, written, parse_essence, ESSENCE, now, lambda data: replace(data, pinned=True)
+        essence, written, parse_essence, ESSENCE, now, lambda data, to: replace(data, pinned=to)
     )
 
 
@@ -74,7 +81,7 @@ def _notice[D: (RuleData, ClaimData)](
     parse: Callable[[str], Document[D]],
     layer: str,
     now: datetime,
-    pin: Callable[[D], D],
+    pin: Callable[[D, bool], D],
 ) -> Noticed[D]:
     """Compare the document as read with the copy, record what changed, and pin what's theirs.
 
@@ -84,40 +91,46 @@ def _notice[D: (RuleData, ClaimData)](
         return Noticed(document)
     current = parse(document.source)
     if written is None:
-        return _pinned(document, [section.title for section in current.sections], (), pin)
+        return _pinned(document, {section.title: True for section in current.sections}, (), pin)
     before = {section.title: section for section in parse(written).sections}
     titles = {section.title for section in current.sections}
     pairs: list[Pair] = []
-    theirs: list[str] = []
+    pins: dict[str, bool] = {}
     for section in current.sections:
         was = before.get(section.title)
-        if was is not None and _plain(was.text) == _plain(section.text):
+        if was is not None and _body(was.text) == _body(section.text):
             continue
         pairs.append(
             _pair(was.text if was is not None else "", section.text, layer, section.title, now)
         )
-        if was is None or not was.data.pinned:
-            theirs.append(section.title)
+        pins[section.title] = was is None or was.data.pinned is not True
     for title, was in before.items():
         if title not in titles:
             pairs.append(_pair(was.text, "", layer, title, now))
-    return _pinned(document, theirs, tuple(pairs), pin)
+    return _pinned(document, pins, tuple(pairs), pin)
 
 
 def _pinned[D: (RuleData, ClaimData)](
-    document: Document[D], titles: list[str], pairs: tuple[Pair, ...], pin: Callable[[D], D]
+    document: Document[D],
+    pins: dict[str, bool],
+    pairs: tuple[Pair, ...],
+    pin: Callable[[D, bool], D],
 ) -> Noticed[D]:
-    """Pin each section named that isn't pinned already in the document as the system changed it."""
+    """Pin each section named True, and write a pin taken off as False, where neither is set.
+
+    A section whose `pinned` is set, in the document as the system changed it, is left as it is.
+    """
     done: list[str] = []
-    for title in titles:
+    for title, to in pins.items():
         data = document.section(title).data
-        if data.pinned:
+        if data.pinned is not None:
             continue
         try:
-            document = document.with_data(title, pin(data))
+            document = document.with_data(title, pin(data, to))
         except VoiceFormatError:
             continue
-        done.append(title)
+        if to:
+            done.append(title)
     return Noticed(document, pairs, tuple(done))
 
 
@@ -126,6 +139,7 @@ def _pair(before: str, after: str, layer: str, title: str, now: datetime) -> Pai
     return Pair(before, after, Channel.LAYER_EDIT, now, context)
 
 
-def _plain(text: str) -> str:
-    """A section's text as compared: one kind of line ending, no blank lines at the end."""
-    return text.replace("\r\n", "\n").rstrip()
+def _body(text: str) -> str:
+    """A section's text as compared: its heading line dropped, and no white space ending a line."""
+    lines = text.replace("\r\n", "\n").split("\n")[1:]
+    return "\n".join(line.rstrip() for line in lines).strip("\n")

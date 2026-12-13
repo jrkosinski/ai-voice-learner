@@ -77,9 +77,10 @@ its GitHub release notes.
   server from the checkout with uv
 - The person's edits to the rules and the essence: every save keeps a copy of what it wrote in
   `.written/`, and before the next one each section that differs is recorded as a pair through the
-  `layer_edit` channel and pinned. A voice the system never saved is pinned whole on its first save.
-  A pinned rule's bans gain no new alternatives; learns, answers, recounts and consolidations report
-  what they pinned
+  `layer_edit` channel and pinned. A pin the person takes off is kept as `pinned = false`, which
+  hands a rule back to the system. A voice the system never saved is pinned whole on its first
+  save. A pinned rule's bans gain no new alternatives; learns, answers, recounts and consolidations
+  report what they pinned. 0.0.1 refuses a `pairs.jsonl` that holds a layer edit
 
 ## [0.0.1] - 2026-12-05
 

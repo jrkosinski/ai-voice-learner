@@ -172,8 +172,8 @@ class Phrase:
 class ConsolidateReport:
     """What a consolidation did: graduated, vetoed, found taken out, skipped, and what's open.
 
-    `pinned` names the rules and claims the person edited since the system last saved them, pinned
-    now.
+    `pinned` names the rules the person edited since the system last saved them, pinned now, and
+    `pinned_claims` the claims of the essence.
     """
 
     graduated: tuple[Phrase, ...]
@@ -181,6 +181,7 @@ class ConsolidateReport:
     removed: tuple[Phrase, ...]
     skipped: dict[str, str]
     pinned: tuple[str, ...]
+    pinned_claims: tuple[str, ...]
     uncounted: str | None
     judged: int
     waiting: int
@@ -196,11 +197,12 @@ class LearnReport:
     `read_as` is how the reason was taken, None with no reason. `rule` names a rule the reason
     stated. `questions` are the ones the edits wait on. `candidates` are the phrases taken out often
     enough to ban, and `removed` the graduates found taken out of the rules. `pinned` names the
-    rules and claims the person edited since the system last saved them, pinned now. `unchecked` and
-    `uncounted` say why the edits weren't checked against the rules or the evidence counted, when
-    they couldn't be. `judged` is how many edits and paragraphs the model judged against the rules
-    code can't check, and `waiting` how many still wait. `consolidated` is what the consolidation
-    after the learn did, with the voice's graduation automatic.
+    rules the person edited since the system last saved them, pinned now, and `pinned_claims` the
+    claims of the essence. `unchecked` and `uncounted` say why the edits weren't checked against the
+    rules or the evidence counted, when they couldn't be. `judged` is how many edits and paragraphs
+    the model judged against the rules code can't check, and `waiting` how many still wait.
+    `consolidated` is what the consolidation after the learn did, with the voice's graduation
+    automatic.
     """
 
     pairs: int
@@ -212,6 +214,7 @@ class LearnReport:
     candidates: tuple[Phrase, ...]
     removed: tuple[Phrase, ...]
     pinned: tuple[str, ...]
+    pinned_claims: tuple[str, ...]
     unchecked: str | None
     uncounted: str | None
     judged: int
@@ -227,8 +230,8 @@ class AnswerReport:
 
     `read_as` is None when the model didn't read the answer: tags alone, or no model. `judged` and
     `waiting` are the edits and paragraphs the model judged in the recount, and those still waiting.
-    `pinned` names the rules and claims the person edited since the system last saved them, pinned
-    now.
+    `pinned` names the rules the person edited since the system last saved them, pinned now, and
+    `pinned_claims` the claims of the essence.
     """
 
     question: str
@@ -238,6 +241,7 @@ class AnswerReport:
     candidates: tuple[Phrase, ...]
     removed: tuple[Phrase, ...]
     pinned: tuple[str, ...]
+    pinned_claims: tuple[str, ...]
     uncounted: str | None
     judged: int
     waiting: int
@@ -318,6 +322,7 @@ def _consolidated(done: learning.Consolidated) -> ConsolidateReport:
         _graduates(done.removed),
         dict(done.skipped),
         done.pinned,
+        done.pinned_claims,
         done.uncounted,
         done.judged,
         done.waiting,
@@ -337,6 +342,7 @@ def _learned(learned: learning.Learned) -> LearnReport:
         _phrases(learned.candidates),
         _graduates(learned.removed),
         learned.pinned,
+        learned.pinned_claims,
         learned.unchecked,
         learned.uncounted,
         learned.judged,
@@ -507,6 +513,7 @@ def build(serving: Serving) -> MCPServer:
             _phrases(answered.candidates),
             _graduates(answered.removed),
             answered.pinned,
+            answered.pinned_claims,
             answered.uncounted,
             answered.judged,
             answered.waiting,
@@ -550,10 +557,10 @@ def build(serving: Serving) -> MCPServer:
             tuple(serving.voices),
             loaded.settings,
             tuple(
-                RuleView(s.title, s.data.pinned, len(s.data.banned), s.data.evidence)
+                RuleView(s.title, s.data.pinned is True, len(s.data.banned), s.data.evidence)
                 for s in loaded.rules.sections
             ),
-            tuple(ClaimView(s.title, s.data.pinned) for s in loaded.essence.sections),
+            tuple(ClaimView(s.title, s.data.pinned is True) for s in loaded.essence.sections),
             bool(loaded.examples.strip()),
             len(kept.pairs.read()),
             _asked(waiting),

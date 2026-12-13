@@ -12,7 +12,7 @@ from voice_learner.adapters.judgment_file import JsonlJudgmentLog
 from voice_learner.adapters.pair_file import JsonlPairLog
 from voice_learner.adapters.question_file import JsonlQuestionLog
 from voice_learner.adapters.voice_folder import VoiceFolder
-from voice_learner.core.documents import RuleData, VoiceFormatError, parse_rules
+from voice_learner.core.documents import ReadOnlyError, RuleData, VoiceFormatError, parse_rules
 from voice_learner.core.evidence import Sample
 from voice_learner.core.graduation import Graduation, Outcome
 from voice_learner.core.judging import Judgment
@@ -374,7 +374,7 @@ def test_a_read_only_file_is_left_alone(tmp_path: Path) -> None:
     (folder / "WritingStyle.md").chmod(0o444)
     store = VoiceFolder(folder)
     try:
-        with pytest.raises(VoiceFormatError, match="read-only"):
+        with pytest.raises(ReadOnlyError, match="read-only"):
             store.save_rules(store.load().rules.with_data("Fewer Words", RuleData(pinned=True)))
         assert (folder / "WritingStyle.md").read_bytes().decode() == RULES
     finally:

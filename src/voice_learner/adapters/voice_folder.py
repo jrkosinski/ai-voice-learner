@@ -15,6 +15,7 @@ from voice_learner.adapters.question_file import JsonlQuestionLog
 from voice_learner.core.documents import (
     ClaimData,
     Document,
+    ReadOnlyError,
     RuleData,
     VoiceFormatError,
     parse_essence,
@@ -191,7 +192,7 @@ class VoiceFolder:
                 file.write(text.encode("utf-8"))
             return
         if not os.access(target, os.W_OK):
-            raise VoiceFormatError(f"{name} is read-only; the system leaves it alone")
+            raise ReadOnlyError(f"{name} is read-only; the system leaves it alone")
         mode = stat.S_IMODE(target.stat().st_mode)
         handle, temporary_name = tempfile.mkstemp(
             dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"

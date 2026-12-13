@@ -223,7 +223,11 @@ class FakeVoiceStore:
         return saved
 
     def save_essence(self, essence: Document[ClaimData]) -> Document[ClaimData]:
-        """Keep the essence."""
+        """Keep the essence, refusing one read from an essence since changed."""
+        if self.fail_save is not None:
+            raise self.fail_save
+        if essence.source != self.voice.essence.source:
+            raise VoiceFormatError("Essence.md changed since it was read")
         saved = parse_essence(essence.render())
         self.voice = replace(self.voice, essence=saved)
         self.written["essence"] = saved.source

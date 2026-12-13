@@ -12,11 +12,19 @@ person's:
 - Each section they edited, added or took out is recorded in `pairs.jsonl` as a pair through the
   `layer_edit` channel: the whole section before and after, its context naming the layer (2 for the
   rules, 3 for the essence) and the section. The learner doesn't learn from these pairs
-- Each section they edited or added is pinned, unless they took a pin off it, which stays off
+- A heading's number, line endings and the white space ending a line aren't edits: inserting a
+  rule and renumbering the rest edits one section
+- Each section they edited or added is pinned, `pinned = true` in its `voice` block
+- A pin they took off is written back as `pinned = false`. A section marked so is one the person
+  handed back to the system, and an edit doesn't pin it
 - The pairs are recorded before the save, and the save writes the pins
 
 A voice with no copy, one the system has never saved, is all the person's: on the first save every
-rule and claim is pinned, and nothing is recorded.
+rule and claim not marked `pinned = false` is pinned, and nothing is recorded.
+
+A save made for the person's edits alone, with nothing of the system's in it, never stops a learn,
+a recount or a consolidation. A read-only document is left as it is, unpinned; any other failure is
+said, as samples that can't be read are.
 
 A pinned rule's bans are the person's. Graduation gives them no new alternatives, and says why in
 what it skipped. A new word still graduates into Learned Word Choices, pinned or not: the entry is
@@ -35,6 +43,11 @@ changed, and report the sections they pinned.
   anything
 - A section is the unit a person thinks in when editing rules, and it's what pinning applies to.
   Smaller pairs would split one rule's rewrite across several records
+- Without `pinned = false`, a pin taken off would come back with the person's next edit to the
+  section: the copy holds it unpinned, and the comparison can't tell a pin removed from one never
+  set
+- A read-only document is already the person's, kept so by them. Pinning it would fail every save,
+  and with it every count and consolidation, for a change the system has no need to make
 - A voice written before this change, or by hand, has no copy. Treating every rule in it as the
   person's is the safe reading: the system leaves alone what it can't prove is its own, and the
   person takes a pin off to hand a rule back
@@ -51,5 +64,6 @@ changed, and report the sections they pinned.
 - The preamble before the first section isn't compared, and an edit to it isn't recorded
 - A copy that can't be read stops every save of its document, and the learn says why. Deleting
   `.written/` makes the next save a first sight: every section pinned
+- `pinned` has three values in a `voice` block: true, false, or not given
 - When the evidence turns against a pinned rule, nothing says so yet: consolidation doesn't act on
   evidence at all

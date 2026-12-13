@@ -71,14 +71,43 @@ def test_a_rule_the_person_took_out_is_a_pair_to_nothing_and_nothing_is_pinned()
     assert noticed.pinned == ()
 
 
-def test_a_rule_the_person_unpinned_stays_unpinned() -> None:
+def test_a_pin_the_person_took_off_is_written_as_false_and_stays_off() -> None:
     held = parse_rules(WRITTEN)
     held = held.with_data("Fewer Words", replace(held.section("Fewer Words").data, pinned=True))
     let_go = WRITTEN.replace("Say the thing.", "Say the thing, mostly.")
     noticed = notice_rules(parse_rules(let_go), held.render(), now=WHEN)
     assert len(noticed.pairs) == 1
     assert noticed.pinned == ()
-    assert pinned(noticed.document.render()) == []
+    assert noticed.document.section("Fewer Words").data.pinned is False
+    saved = noticed.document.render()
+    later = saved.replace("mostly.", "mostly, and stop.")
+    again = notice_rules(parse_rules(later), saved, now=WHEN)
+    assert len(again.pairs) == 1
+    assert (again.pinned, again.document.section("Fewer Words").data.pinned) == ((), False)
+
+
+def test_a_rule_the_person_handed_back_isnt_pinned_on_first_sight_or_when_edited() -> None:
+    handed = parse_rules(WRITTEN)
+    handed = handed.with_data(
+        "Fewer Words", replace(handed.section("Fewer Words").data, pinned=False)
+    )
+    first = notice_rules(parse_rules(handed.render()), None, now=WHEN)
+    assert first.pinned == ("Banned Words",)
+    added = WRITTEN + "\n## 3. Mine\n\n```voice\npinned = false\n```\n"
+    noticed = notice_rules(parse_rules(added), WRITTEN, now=WHEN)
+    assert (len(noticed.pairs), noticed.pinned) == (1, ())
+
+
+def test_renumbering_and_white_space_at_the_ends_of_lines_arent_edits() -> None:
+    renumbered = (
+        WRITTEN.replace("## 1. Fewer Words", "## 2. Fewer Words")
+        .replace("## 2. Banned Words", "## 3. Banned Words")
+        .replace("Say the thing.", "Say the thing.  ")
+        .replace("# Writing Style\n\n", "# Writing Style\n\n## 1. New\n\nFirst.\n\n")
+    )
+    noticed = notice_rules(parse_rules(renumbered), WRITTEN, now=WHEN)
+    assert [pair.context["section"] for pair in noticed.pairs] == ["New"]
+    assert noticed.pinned == ("New",)
 
 
 def test_a_rule_pinned_already_isnt_pinned_again() -> None:

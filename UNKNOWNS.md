@@ -19,6 +19,11 @@ What's open, newest first, dated.
   the same way, and a rerun can graduate less than 12 December's did for that alone
 - **A pinned rule the evidence turns against stays as it is, silently.** Consolidation doesn't act
   on evidence yet; when it does, a pinned rule should be reported, not changed
+- **Two processes on one voice can read each other's saves as the person's.** The copy is read
+  just before a save, after the document; a save by another process in between would be recorded
+  as the person's pair, then the save refused. Two writers to one voice aren't handled anywhere yet
+- **A read-only document is noticed again at every count.** Its pins can't be written and its copy
+  isn't kept, so each count compares it afresh, records nothing new and writes nothing
 
 ## 2026-12-13
 

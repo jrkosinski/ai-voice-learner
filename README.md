@@ -136,11 +136,14 @@ alone. `docs/decisions/0006` says why.
 The person can edit the rules and the essence too, and the system tells their edits from its own
 by the copy in `.written/`. Before it saves either document, each section that differs from the
 copy is recorded in `pairs.jsonl` as an edit to the voice's own layers, whole, and each one edited
-or added is pinned. The learner doesn't learn from those pairs. A pinned rule's bans are the
-person's: graduation gives them no new alternatives. A pin the person takes off stays off. A voice
-the system has never saved has no copy, and all of it is the person's: the first save pins every
-rule and claim, and records nothing. Learns, answers, recounts and consolidations say what they
-pinned. `docs/decisions/0027` says why.
+or added is pinned; a heading's number and the white space ending a line don't count. The learner
+doesn't learn from those pairs. A pinned rule's bans are the person's: graduation gives them no new
+alternatives. A pin the person takes off is written back as `pinned = false`, and an edit doesn't
+pin a section marked so: that's how a person hands a rule back to the system. A voice the system
+has never saved has no copy, and all of it is the person's: the first save pins every rule and
+claim not marked `pinned = false`, and records nothing. A read-only document isn't pinned, and a
+save made for the person's edits alone never stops a learn. Learns, answers, recounts and
+consolidations say what they pinned. `docs/decisions/0027` says why.
 
 A rule bans things with `[[banned]]` entries in its block:
 

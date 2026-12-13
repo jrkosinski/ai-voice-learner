@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ from voice_learner.adapters.claude_code import ClaudeCodeModel
 from voice_learner.adapters.mcp_server import BACKENDS, Serving, build, main, parse
 from voice_learner.adapters.workspace_folder import FolderWorkspace
 from voice_learner.core.baselines import Baseline, Kind
-from voice_learner.core.documents import VoiceFormatError
+from voice_learner.core.documents import VoiceFormatError, parse_essence
 from voice_learner.core.graduation import Graduation, Outcome
 from voice_learner.core.pairs import Channel, Pair, Reason
 from voice_learner.core.questions import Answer, Question
@@ -367,15 +368,19 @@ async def test_learn_answer_and_consolidate_report_the_rules_the_person_edited_a
     served = Served(files={"old.md": "We ship.\n", "new.md": "We ship it.\n"})
     edited = served.store.voice.rules.source.replace("A list.", "My list.")
     served.store.voice = voice_of(edited, settings=settings())
+    essence = parse_essence("## Plain\n\nPlain.\n")
+    served.store.voice = replace(voice_of(edited, settings=settings()), essence=essence)
     _, report, _ = await served.call("learn", document="new.md", before="old.md")
-    assert report["pinned"] == ["Banned Words"]
+    assert (report["pinned"], report["pinned_claims"]) == (["Banned Words"], ["Plain"])
     asked = Question("Was that this once?", ("p1",), WHEN)
     served.store.questions.append([asked])
-    served.store.voice = voice_of(edited.replace("My list.", "Mine."), settings=settings())
+    mine = voice_of(edited.replace("My list.", "Mine."), settings=settings())
+    served.store.voice = replace(mine, essence=served.store.voice.essence)
     _, report, _ = await served.call("answer", question=asked.id, tags=["this-once"])
     assert report["pinned"] == []
     blunt = served.store.voice.rules.source + "\n## Blunt\n\nSay it.\n"
-    served.store.voice = voice_of(blunt, settings=settings(judgments=0))
+    blunt_voice = voice_of(blunt, settings=settings(judgments=0))
+    served.store.voice = replace(blunt_voice, essence=served.store.voice.essence)
     _, report, _ = await served.call("consolidate")
     assert report["pinned"] == ["Blunt"]
 

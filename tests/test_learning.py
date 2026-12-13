@@ -15,6 +15,8 @@ from voice_learner.adapters.workspace_folder import FolderWorkspace
 from voice_learner.core.baselines import Baseline, Kind
 from voice_learner.core.documents import (
     Banned,
+    ClaimData,
+    Document,
     Evidence,
     VoiceFormatError,
     parse_essence,
@@ -383,7 +385,7 @@ def test_a_reason_that_cant_be_read_records_nothing_and_moves_nothing() -> None:
 def test_a_rule_that_cant_be_saved_records_nothing() -> None:
     store = FakeVoiceStore(fail_save=PermissionError(13, "Permission denied", "WritingStyle.md"))
     workspace = drafted(EDITED)
-    message = r"Plain Verbs.*Permission denied.*nothing was recorded"
+    message = r"Plain Verbs.*Permission denied.*edits weren't recorded"
     with pytest.raises(LearningError, match=message):
         learn_from_file(
             "a.md",
@@ -1477,7 +1479,7 @@ def test_the_essence_the_person_edited_is_recorded_at_layer_three_and_pinned() -
     store = settled()
     store.voice = replace(store.voice, essence=parse_essence("## Plain\n\nPlain and blunt.\n"))
     counted = recount(store, now=LATER)
-    assert counted.pinned == ("Plain",)
+    assert (counted.pinned, counted.pinned_claims) == ((), ("Plain",))
     assert store.voice.essence.section("Plain").data.pinned
     (edit,) = layer_pairs(store)
     assert (edit.before, edit.context["layer"]) == ("", "3")
@@ -1566,12 +1568,86 @@ def test_consolidation_pins_a_rule_the_person_just_edited_before_anything_gradua
     assert len(layer_pairs(store)) == 1
 
 
-def test_a_recount_that_cant_save_the_persons_edit_says_so() -> None:
+def test_a_recount_that_cant_save_the_persons_edit_alone_says_so_and_counts() -> None:
     store = settled()
     store.voice = replace(store.voice, rules=parse_rules(NOTED))
     store.fail_save = OSError(30, "Read-only file system")
-    with pytest.raises(LearningError, match="can't be saved: Read-only file system"):
+    counted = recount(store, now=LATER)
+    assert counted.skipped == (
+        "the person's edits to the rules can't be saved: Read-only file system"
+    )
+    assert counted.pinned == ()
+    assert len(layer_pairs(store)) == 1
+
+
+def test_a_recount_that_cant_save_the_counts_raises_as_before() -> None:
+    store = settled()
+    learn_from_texts("It is genuinely done.\n", "It is done.\n", store=store, now=WHEN)
+    store.voice = replace(store.voice, rules=parse_rules(NOTED))
+    store.fail_save = OSError(30, "Read-only file system")
+    learn_from_texts("We genuinely ship.\n", "We ship.\n", store=store, now=LATER)
+    with pytest.raises(LearningError, match="evidence can't be saved: Read-only file system"):
         recount(store, now=LATER)
+
+
+def test_an_essence_that_cant_be_saved_leaves_the_rules_pinned_and_removals_recorded() -> None:
+    class Stuck(FakeVoiceStore):
+        def save_essence(self, _essence: Document[ClaimData]) -> Document[ClaimData]:
+            raise OSError(28, "No space left on device", "Essence.md")
+
+    voice = Voice(Settings(name="mine", replays=0), parse_rules(BANNED), parse_essence(""), "")
+    store = Stuck(voice=voice)
+    habit(store)
+    consolidate(store, now=LATER)
+    gone = BANNED.replace("## 1. Banned Words\n", "## 1. Banned Words\n\nMine.\n")
+    store.voice = replace(
+        store.voice, rules=parse_rules(gone), essence=parse_essence("## Plain\n\nPlain.\n")
+    )
+    counted = recount(store, now=LATER)
+    assert counted.pinned == ("Banned Words",)
+    assert counted.skipped is not None
+    assert "essence can't be saved: Essence.md: No space left" in counted.skipped
+    assert [g.outcome for g in store.graduations.items] == [Outcome.GRADUATED, Outcome.REMOVED]
+
+
+def test_a_record_lost_after_saving_the_persons_edits_alone_says_the_rules_are_saved() -> None:
+    class Full(MemoryLog[Graduation]):
+        def append(self, _items: object) -> int:
+            """Fail as a full disk would."""
+            raise OSError(28, "No space left on device", "graduations.jsonl")
+
+    store = FakeVoiceStore(
+        voice=Voice(Settings(name="mine", replays=0), parse_rules(PINNED), parse_essence(""), "")
+    )
+    habit(store)
+    consolidate(store, now=LATER)
+    store.graduations = Full(items=store.graduations.items)
+    edited = PINNED.replace("## 1. Banned Words\n", "## 1. Banned Words\n\nNever these.\n")
+    store.voice = replace(store.voice, rules=parse_rules(edited))
+    with pytest.raises(LearningError, match=r"^the rules are saved; .*No space left"):
+        consolidate(store, now=LATER)
+    assert store.written_rules() == edited
+
+
+def test_a_read_only_voice_the_system_never_saved_is_left_alone_and_still_counts(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "voice"
+    folder.mkdir()
+    (folder / "WritingStyle.md").write_text(BANNED, encoding="utf-8")
+    (folder / "Essence.md").write_text("## Plain\n\nPlain.\n", encoding="utf-8")
+    for name in ("WritingStyle.md", "Essence.md"):
+        (folder / name).chmod(0o444)
+    store = VoiceFolder(folder)
+    try:
+        counted = recount(store, now=LATER)
+        assert (counted.pinned, counted.pinned_claims, counted.skipped) == ((), (), None)
+        done = consolidate(store, now=LATER)
+        assert (done.pinned, done.uncounted) == ((), None)
+        assert (folder / "WritingStyle.md").read_text(encoding="utf-8") == BANNED
+    finally:
+        for name in ("WritingStyle.md", "Essence.md"):
+            (folder / name).chmod(0o644)
 
 
 def test_an_essence_copy_that_cant_be_read_leaves_the_rules_counted_and_says_why() -> None:
