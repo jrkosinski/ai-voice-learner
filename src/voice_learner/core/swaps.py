@@ -23,7 +23,9 @@ paragraph they added.
 A phrase taken out in more learns than it was put back in, by the threshold or more, is a
 candidate: a phrase the voice could ban, with what the person wrote in its place as the
 alternatives, highest net first. A phrase a rule bans already, as the person wrote it, is a
-candidate only for an alternative its rules lack that was written in that many learns itself.
+candidate only for an alternative its rules lack that was written in that many learns itself. A
+phrase a rule gives as what to write instead is no candidate: banning it would contradict the rule,
+and a person who takes it out to put the banned word back is speaking against that ban.
 Nothing is written: consolidation graduates candidates. With the voice's `count_swaps` off, no
 phrase is one.
 """
@@ -127,6 +129,7 @@ def candidates(voice: Voice, pairs: Iterable[Pair], *, threshold: int) -> list[C
     if not voice.settings.count_swaps:
         return []
     tally = _tally(pairs)
+    instead = _instead(voice)
     found: list[Candidate] = []
     for phrase in (phrase for phrase, count in tally.taken.items() if count >= threshold):
         written = tally.written_as[phrase]
@@ -140,6 +143,8 @@ def candidates(voice: Voice, pairs: Iterable[Pair], *, threshold: int) -> list[C
             if fresh:
                 taken = sum(n for _, n in fresh)
                 found.append(Candidate(phrase, taken, fresh, 0, 0, rule, written))
+            continue
+        if phrase in instead:
             continue
         words = tuple(phrase.split())
         back = sum(any(holds(text, words) for text in learn.written) for learn in tally.learns)
@@ -235,6 +240,16 @@ def _banned(voice: Voice, written: str, phrase: str) -> tuple[str | None, set[st
             rule = rule or finding.rule
             known |= {_phrase(alternative.split()) for alternative in finding.alternatives}
     return rule, known
+
+
+def _instead(voice: Voice) -> set[str]:
+    """What the rules say to write in place of what they ban, as phrases are counted."""
+    return {
+        _phrase(alternative.split())
+        for section in voice.rules.sections
+        for entry in section.data.banned
+        for alternative in entry.alternatives
+    }
 
 
 def bare_words(text: str) -> tuple[str, ...]:

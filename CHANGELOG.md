@@ -53,7 +53,8 @@ its GitHub release notes.
   `count_bans` in `voice.toml`
 - Word swaps and cuts: counted across the record by code, once a learn, facts left out. A phrase
   taken out often enough is reported as a candidate to ban, with the person's replacements as its
-  alternatives. Switched per voice with `count_swaps` in `voice.toml`
+  alternatives, unless a rule gives it as what to write instead. Switched per voice with
+  `count_swaps` in `voice.toml`
 - Graduation: `consolidate` checks each candidate with the replay gate and writes the ones it lets
   through into the rules, recording every graduation, veto and removal in `graduations.jsonl`. Manual
   or automatic after every learn, and the gate's size, set in `voice.toml`
@@ -66,7 +67,8 @@ its GitHub release notes.
 - The eval's learner: PRELUDE run against a voice learned per user from their edits, with the
   learning's expense counted, and a writer's held-out past edits scored cold, in the voice learned
   from the rest of them and after samples of their writing; the numbers kept dated in
-  `eval/RESULTS.md`, CIPHER's beside them
+  `eval/RESULTS.md`, CIPHER's beside them. Neither eval asks about an edit that breaks a rule,
+  which nothing in a run would answer
 - The model's verdicts for the rules code can't check: each edit and paragraph of own writing
   judged once against the prose rules and the loose patterns, kept in `judgments.jsonl` and counted
   into the evidence beside code's finds; `judgments` in `voice.toml` caps how many a recount asks

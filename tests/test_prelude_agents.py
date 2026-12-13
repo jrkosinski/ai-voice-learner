@@ -205,6 +205,7 @@ def test_the_learning_agents_settings_are_the_owners() -> None:
         0,
     )
     assert LEARNING.replays > 0
+    assert LEARNING.ask_broken_rules is False
 
 
 def ticking() -> Callable[[], datetime]:
@@ -250,6 +251,32 @@ def test_the_learning_agent_learns_each_edit_into_the_users_voice() -> None:
     assert (pair.before, pair.after) == ("We utilize it.", "We use it.")
     assert pair.context["source"] == "wikipedia"
     assert pair.recorded_at == WHEN
+
+
+def test_an_edit_that_writes_back_what_the_voice_banned_asks_nothing_and_counts() -> None:
+    made, store_for = stores()
+    agent = Learning(Cold(FakeModel()), FakeModel(), store_for, now=ticking())
+    for number in range(LEARNING.graduate_after):
+        agent.learn(MESSAGE, f"We utilize {number}.", f"We use {number}.")
+    store = made["wikipedia"]
+    (rule,) = store.voice.rules.sections
+    assert rule.data.banned[0].words == ("utilize",)
+    agent.learn(MESSAGE, "We use it.", "We utilize it.")
+    assert store.questions.items == []
+    assert store.voice.rules.section(rule.title).data.evidence.against == 1
+
+
+def test_a_banned_word_put_back_again_and_again_gets_its_alternative_no_ban() -> None:
+    made, store_for = stores()
+    agent = Learning(Cold(FakeModel()), FakeModel(), store_for, now=ticking())
+    for number in range(LEARNING.graduate_after):
+        agent.learn(MESSAGE, f"We utilize {number}.", f"We use {number}.")
+    for number in range(6):
+        agent.learn(MESSAGE, f"They use {number} now.", f"They utilize {number} now.")
+    banned = [
+        entry.words for s in made["wikipedia"].voice.rules.sections for entry in s.data.banned
+    ]
+    assert banned == [("utilize",)]
 
 
 def test_an_edit_that_changed_nothing_teaches_nothing() -> None:

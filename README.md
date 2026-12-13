@@ -331,7 +331,8 @@ back.
 A phrase taken out in more learns than it was put back in, by the voice's `graduate_after` or more,
 is a candidate: a phrase the voice could ban, with what the person wrote in its place as the
 alternatives. One a rule bans already is a candidate only for an alternative its rules lack that
-reached the threshold itself. A learn, an answer and `recount` report the candidates and graduate
+reached the threshold itself. One a rule gives as what to write instead is no candidate: banning it
+would contradict the rule. A learn, an answer and `recount` report the candidates and graduate
 none of them: graduating them is consolidation's job. `count_swaps = false` under `[learning]`
 switches the candidates off: no phrase is offered, and none graduates. The words are still tallied,
 for the graduates a person takes out of the rules. `docs/decisions/0019` says why.

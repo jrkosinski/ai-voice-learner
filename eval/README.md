@@ -25,13 +25,14 @@ There are four agents, and each of the others differs from `Cold` only by a rewr
   than samples. A user's first answer goes cold, with no samples to go on; the summary counts the
   answers rewritten
 - `Learning` is the package as a learner. Each user gets a voice folder of their own, empty at the
-  start, with the settings `LEARNING` in `voice_eval/prelude/agents.py` names: graduation
-  automatic, the replay gate on, the model's judging off, and a pattern graduating sooner than a
-  person's voice would have it, since a user has few messages. After each message the user's edit
-  is learned with `learn_from_texts`, and what graduates into the rules rewrites the next answer,
-  as `InVoice` does. Until the voice holds something, the answer goes cold. What the learning
-  used, the gate's calls, counts as the writer's: a learner's expense is part of its cost, as
-  PRELUDE counted CIPHER's. A learn that fails is recorded on its message, which keeps its cost
+  start, with the settings `LEARNING` in `voice_eval/prelude/agents.py` names: graduation automatic,
+  the replay gate on, the model's judging off, no question about an edit that breaks a rule, which
+  nothing in a run would answer, and a pattern graduating sooner than a person's voice would have
+  it, since a user has few messages. After each message the user's edit is learned with
+  `learn_from_texts`, and what graduates into the rules rewrites the next answer, as `InVoice` does.
+  Until the voice holds something, the answer goes cold. What the learning used, the gate's calls,
+  counts as the writer's: a learner's expense is part of its cost, as PRELUDE counted CIPHER's. A
+  learn that fails is recorded on its message, which keeps its cost
 
 The user is the article's source: each source's user is one person, as the package keeps one voice
 per person. The loop calls each agent's `learn` with the user's edit after every message.
@@ -196,7 +197,9 @@ which were learned by hand from the same edits; a voice that starts from nothing
 `--rules` of an empty folder), the training pairs learned into it oldest first with
 `learn_from_texts`, and one consolidation with the model, for the replay gate: what the edits show
 often enough graduates into the rules. A learn with no reason asks the model nothing, and the model
-judges nothing in this voice; the run pays for the gate and the rewrites alone.
+judges nothing in this voice; the run pays for the gate and the rewrites alone. An edit that breaks
+one of the rules asks no question, which nothing in the run would answer, and is learned from as
+any other. `docs/decisions/0026` says why.
 
 Each held-out pair, a draft the model wrote and what the writer made of it, is then scored three
 ways in PRELUDE's cost, tokens of edit distance:

@@ -6,7 +6,8 @@ The set is the one `eval/mine_edits.py` writes: `train.jsonl`, the edits mined f
 history, and `test.jsonl`, the curated pairs held out. The voice starts from the rules of the folder
 `--rules` names, with the set's training pairs learned in and consolidated once, by hand, when
 every pair is in; the model judges nothing in it: the run pays for the replay gate and the rewrites
-alone. Each held-out pair is then
+alone. An edit that breaks one of the rules asks no question, which nothing in the run would
+answer, whatever the rules' settings say. Each held-out pair is then
 scored cold, in that voice and after samples of the writer's own revisions; `eval/README.md` says
 what each number means and what the measure leaves out.
 
@@ -89,10 +90,14 @@ def main(argv: list[str], *, voice_model: Callable[[Settings], Model] | None = N
         rules = VoiceFolder(args.rules).load()
         train = JsonlPairLog(folder / TRAIN).read()
         test = JsonlPairLog(folder / TEST).read()
-        # The rules folder's settings, every switch with them. The build consolidates once, with
-        # the model, when every pair is in: a voice set to graduate after each learn would do it
-        # with no model and so without the gate.
-        settings = replace(rules.settings, name=NAME, graduation="manual", judgments=0)
+        # The rules folder's settings, every switch with them but three the build sets. It
+        # consolidates once, with the model, when every pair is in: a voice set to graduate after
+        # each learn would do it with no model and so without the gate. The model judges nothing.
+        # Nothing in the run answers a question, and an edit that breaks a rule would wait behind
+        # one for good: the question is off (decision 0026).
+        settings = replace(
+            rules.settings, name=NAME, ask_broken_rules=False, graduation="manual", judgments=0
+        )
         model = voice_model(settings)
         store = _voice(args.rules, out / "voice", settings)
     except (VoiceFormatError, ValueError, OSError, ModelError) as error:
