@@ -15,6 +15,7 @@ from voice_learner.adapters.question_file import JsonlQuestionLog
 from voice_learner.core.documents import (
     ClaimData,
     Document,
+    ReadOnlyError,
     RuleData,
     VoiceFormatError,
     parse_essence,
@@ -32,6 +33,7 @@ QUESTIONS = "questions.jsonl"
 GRADUATIONS = "graduations.jsonl"
 JUDGMENTS = "judgments.jsonl"
 SAMPLES = "samples"
+WRITTEN = ".written"
 SAMPLE_SUFFIXES = (".md", ".markdown", ".txt")
 
 
@@ -45,6 +47,10 @@ class VoiceFolder:
     edited it in the meantime, and their edit wins. It checks again just before the new file takes
     the old one's place. It writes through a symlink to the file it points at, keeps the file's
     permissions, and leaves a read-only file alone.
+
+    A save that isn't refused keeps a copy of what it wrote in `.written/`, under the document's
+    name, even when nothing changed: what differs between the copy and the document is the
+    person's (`voice_learner.core.layers`).
     """
 
     def __init__(self, path: Path) -> None:
@@ -121,6 +127,33 @@ class VoiceFolder:
         self._write(ESSENCE, essence.source, text)
         return parse_essence(text)
 
+    def written_rules(self) -> str | None:
+        """`WritingStyle.md` as the system last saved it, or None if it never has."""
+        return self._written(RULES)
+
+    def written_essence(self) -> str | None:
+        """`Essence.md` as the system last saved it, or None if it never has."""
+        return self._written(ESSENCE)
+
+    def _written(self, name: str) -> str | None:
+        copy = f"{WRITTEN}/{name}"
+        if not (self.path / copy).exists():
+            return None
+        return self._text(copy)
+
+    def _keep_copy(self, name: str, text: str) -> None:
+        folder = self.path / WRITTEN
+        folder.mkdir(exist_ok=True)
+        handle, temporary_name = tempfile.mkstemp(dir=folder, prefix=f".{name}.", suffix=".tmp")
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(handle, "wb") as file:
+                file.write(text.encode("utf-8"))
+            temporary.replace(folder / name)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+
     def _text(self, name: str) -> str:
         path = self.path / name
         if not path.exists():
@@ -146,6 +179,10 @@ class VoiceFolder:
             raise VoiceFormatError(f"{name} changed since it was read; load the voice again first")
 
     def _write(self, name: str, source: str, text: str) -> None:
+        self._replace(name, source, text)
+        self._keep_copy(name, text)
+
+    def _replace(self, name: str, source: str, text: str) -> None:
         self._check_unchanged(name, source)
         if text == source:
             return
@@ -155,7 +192,7 @@ class VoiceFolder:
                 file.write(text.encode("utf-8"))
             return
         if not os.access(target, os.W_OK):
-            raise VoiceFormatError(f"{name} is read-only; the system leaves it alone")
+            raise ReadOnlyError(f"{name} is read-only; the system leaves it alone")
         mode = stat.S_IMODE(target.stat().st_mode)
         handle, temporary_name = tempfile.mkstemp(
             dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"

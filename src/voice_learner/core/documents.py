@@ -28,6 +28,10 @@ class VoiceFormatError(ValueError):
     """A voice file that can't be read, and why."""
 
 
+class ReadOnlyError(VoiceFormatError):
+    """A voice document the person keeps read-only: the system leaves it as it is."""
+
+
 def _check_text(value: str, what: str) -> None:
     if not value:
         raise ValueError(f"{what} must be text with a character in it")
@@ -128,15 +132,19 @@ class Evidence:
 
 @dataclass(frozen=True, slots=True)
 class RuleData:
-    """The system's data about a rule: pinned by the person, what it bans, the evidence so far."""
+    """The system's data about a rule: pinned by the person, what it bans, the evidence so far.
 
-    pinned: bool = False
+    `pinned` is True for a rule that's the person's, False for one they handed back to the system,
+    and None for one that's neither yet (`voice_learner.core.layers`).
+    """
+
+    pinned: bool | None = None
     banned: tuple[Banned, ...] = ()
     evidence: Evidence = Evidence()
 
     def __post_init__(self) -> None:
         """Refuse values that couldn't be written and read back."""
-        if type(self.pinned) is not bool:
+        if self.pinned is not None and type(self.pinned) is not bool:
             raise ValueError("pinned must be true or false")
         if not isinstance(self.banned, tuple) or not all(
             isinstance(entry, Banned) for entry in self.banned
@@ -148,14 +156,17 @@ class RuleData:
 
 @dataclass(frozen=True, slots=True)
 class ClaimData:
-    """The system's data about a claim in the essence: pinned, and the rules it unifies."""
+    """The system's data about a claim in the essence: pinned, and the rules it unifies.
 
-    pinned: bool = False
+    `pinned` is as a rule's is.
+    """
+
+    pinned: bool | None = None
     unifies: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse values that couldn't be written and read back."""
-        if type(self.pinned) is not bool:
+        if self.pinned is not None and type(self.pinned) is not bool:
             raise ValueError("pinned must be true or false")
         for rule in self.unifies:
             if not isinstance(rule, str):
@@ -419,9 +430,10 @@ def _texts(value: object, title: str, name: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _bool(table: dict[str, Any], key: str, title: str) -> bool:
-    value = table.get(key, False)
-    if type(value) is not bool:
+def _bool(table: dict[str, Any], key: str, title: str) -> bool | None:
+    """A key that's true or false, or None where it isn't given."""
+    value = table.get(key)
+    if value is not None and type(value) is not bool:
         raise VoiceFormatError(f"{title!r}: {key} must be true or false")
     return value
 
@@ -509,8 +521,8 @@ def _list(values: tuple[str, ...]) -> str:
 
 def _write_rule(data: RuleData, nl: str) -> str:
     lines = []
-    if data.pinned:
-        lines.append("pinned = true")
+    if data.pinned is not None:
+        lines.append(f"pinned = {'true' if data.pinned else 'false'}")
     if data.evidence != Evidence():
         own = f", own = {data.evidence.own}" if data.evidence.own else ""
         lines.append(
@@ -537,8 +549,8 @@ def _write_rule(data: RuleData, nl: str) -> str:
 
 def _write_claim(data: ClaimData, nl: str) -> str:
     lines = []
-    if data.pinned:
-        lines.append("pinned = true")
+    if data.pinned is not None:
+        lines.append(f"pinned = {'true' if data.pinned else 'false'}")
     if data.unifies:
         lines.append(f"unifies = {_list(data.unifies)}")
     return "".join(line + nl for line in lines)

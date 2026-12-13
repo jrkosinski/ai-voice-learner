@@ -85,7 +85,8 @@ edits. The rest of the learner comes in pull requests from here.
 ## Pairs
 
 A pair is one correction: the text before, the text after, the channel it came through (a file
-edit, a before and after, and later an instruction, a pick or a kept regenerate), when it was
+edit, a before and after, an edit to the voice's own rules or essence, and later an instruction, a
+pick or a kept regenerate), when it was
 recorded, the context it was made in, and the reason if one was given, in words, tags or both. Its
 id is a hash of the correction, everything but the time: the same edit seen twice is one pair.
 
@@ -122,6 +123,7 @@ A voice is a folder of files a person can read and edit:
 - `samples/`: the person's own writing, Markdown (`.md`, `.markdown`) or text (`.txt`) files, if
   they supply any
 - `voice.toml`: settings, a switch for each mechanism among them
+- `.written/`: a copy of `WritingStyle.md` and `Essence.md` as the system last saved them
 
 Every file is optional. The Markdown files are the source of truth, and the system writes into them
 in two places only. One is a fenced `voice` block under a section, holding TOML with its data about
@@ -130,6 +132,18 @@ the end of `WritingStyle.md`, when a reason states one. Saving rewrites that blo
 comments in it gone, and leaves every other byte alone, and it refuses if the file changed since it
 was read; an edit a person made in the meantime wins. A read-only file is left
 alone. `docs/decisions/0006` says why.
+
+The person can edit the rules and the essence too, and the system tells their edits from its own
+by the copy in `.written/`. Before it saves either document, each section that differs from the
+copy is recorded in `pairs.jsonl` as an edit to the voice's own layers, whole, and each one edited
+or added is pinned; a heading's number and the white space ending a line don't count. The learner
+doesn't learn from those pairs. A pinned rule's bans are the person's: graduation gives them no new
+alternatives. A pin the person takes off is written back as `pinned = false`, and an edit doesn't
+pin a section marked so: that's how a person hands a rule back to the system. A voice the system
+has never saved has no copy, and all of it is the person's: the first save pins every rule and
+claim not marked `pinned = false`, and records nothing. A read-only document isn't pinned, and a
+save made for the person's edits alone never stops a learn. Learns, answers, recounts and
+consolidations say what they pinned. `docs/decisions/0027` says why.
 
 A rule bans things with `[[banned]]` entries in its block:
 
@@ -341,8 +355,9 @@ for the graduates a person takes out of the rules. `docs/decisions/0019` says wh
 
 `consolidate` graduates candidates into `WritingStyle.md`. A new word goes into one rule at the end,
 "Learned Word Choices", made the first time it's needed, as a banned entry with what the person
-wrote in its place; a word a rule bans already gains its new alternatives in its own entry. A phrase
-with punctuation between its words is left out: a ban couldn't find it as the person wrote it.
+wrote in its place; a word a rule bans already gains its new alternatives in its own entry, unless
+the rule is pinned. A phrase with punctuation between its words is left out: a ban couldn't find it
+as the person wrote it.
 
 Before it graduates, the replay gate checks it. Up to `replays` past edits whose before holds the
 word, the most recent first, are rewritten in the voice; a rewrite that holds the word is fixed for

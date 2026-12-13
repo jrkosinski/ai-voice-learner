@@ -2,6 +2,29 @@
 
 What's open, newest first, dated.
 
+## 2026-12-14
+
+- **A renamed section reads as one taken out and one added.** Sections are matched by title, and
+  the added one is pinned. A rename with its text kept could be matched by its body; it isn't yet
+- **The preamble isn't compared.** An edit above the first section isn't recorded, and pins
+  nothing
+- **Learned Word Choices pinned still takes new words.** Its bans are the person's, and grow no
+  alternatives, but a new word graduates into its block. Whether a person who edits that section
+  expects the system to keep adding to it hasn't been asked
+- **A save and its copy aren't written together.** The copy is written just after the document. A
+  failure between the two leaves the copy behind the file, and the next save reads the system's own
+  change as the person's: pinned, and recorded as their pair
+- **An existing voice is pinned whole on its first save after this change.** Every rule and claim,
+  the system's own Learned Word Choices included. The past-edits eval pins the rules it starts from
+  the same way, and a rerun can graduate less than 12 December's did for that alone
+- **A pinned rule the evidence turns against stays as it is, silently.** Consolidation doesn't act
+  on evidence yet; when it does, a pinned rule should be reported, not changed
+- **Two processes on one voice can read each other's saves as the person's.** The copy is read
+  just before a save, after the document; a save by another process in between would be recorded
+  as the person's pair, then the save refused. Two writers to one voice aren't handled anywhere yet
+- **A read-only document is noticed again at every count.** Its pins can't be written and its copy
+  isn't kept, so each count compares it afresh, records nothing new and writes nothing
+
 ## 2026-12-13
 
 - **The properties test what their generators make.** The hunk properties join pieces of Markdown
@@ -286,7 +309,8 @@ What's open, newest first, dated.
   escape (`\u2014` for an em dash), which keeps such characters out of the file and is harder to
   read when a block holds non-English words
 - **Pinning isn't built.** `pinned` is read and written, but nothing yet tells a person's edit to a
-  rule from the system's; that comes with layer 3 and the view
+  rule from the system's; that comes with layer 3 and the view. Closed 2026-12-14: the copy in
+  `.written/` tells them apart, decision 0027
 
 - **Two writers to one `pairs.jsonl` at once aren't handled.** Each append is one write in append
   mode, and the duplicate check reads the file first; two processes appending together could both

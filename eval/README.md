@@ -199,7 +199,9 @@ which were learned by hand from the same edits; a voice that starts from nothing
 often enough graduates into the rules. A learn with no reason asks the model nothing, and the model
 judges nothing in this voice; the run pays for the gate and the rewrites alone. An edit that breaks
 one of the rules asks no question, which nothing in the run would answer, and is learned from as
-any other. `docs/decisions/0026` says why.
+any other. `docs/decisions/0026` says why. The rules copied in are the person's, never saved by the
+system: the first save pins every one of them, and graduation grows none of their bans
+(`docs/decisions/0027`).
 
 Each held-out pair, a draft the model wrote and what the writer made of it, is then scored three
 ways in PRELUDE's cost, tokens of edit distance:
