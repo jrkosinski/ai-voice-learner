@@ -48,8 +48,16 @@ __all__ = [
 
 # The settings of a voice the learning agent makes for a user: a pattern graduates after two
 # learns, since a user has few messages, the gate stays on, and the model judges nothing, so
-# that a run pays for the learning alone. The owner's choice, 12 December 2026.
-LEARNING = Settings(name="learning", graduate_after=2, graduation="automatic", judgments=0)
+# that a run pays for the learning alone. The owner's choice, 12 December 2026. The question an
+# edit that breaks a rule would file is off: nothing in a run answers it, and the edit would wait
+# for good. The owner's choice, 13 December 2026.
+LEARNING = Settings(
+    name="learning",
+    graduate_after=2,
+    ask_broken_rules=False,
+    graduation="automatic",
+    judgments=0,
+)
 
 # How the core words a candidate skipped because the gate's model failed, in `Consolidated.skipped`.
 GATE_FAILED = "the replay gate's model failed"

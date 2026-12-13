@@ -47,7 +47,7 @@ def test_a_run_builds_the_voice_scores_the_held_out_pairs_and_writes_it_all_down
     code = main(["--rules", str(RULES), "--set", str(folder), "--out", str(out)])
     assert code == 0
     voice = VoiceFolder(out / "voice").load()
-    assert voice.settings.judgments == 0
+    assert (voice.settings.judgments, voice.settings.ask_broken_rules) == (0, False)
     assert voice.settings.graduate_after == VoiceFolder(RULES).load().settings.graduate_after
     assert voice.settings.name == "past-edits"
     assert "## 1. American spellings" in (out / "voice" / "WritingStyle.md").read_text()
@@ -58,7 +58,7 @@ def test_a_run_builds_the_voice_scores_the_held_out_pairs_and_writes_it_all_down
     assert "## Past Edits: 1 held-out pair" in summary
     assert "| Training pairs learned | 3 |" in summary
     assert "| Graduated | utilize |" in summary
-    assert "| Switched off | judgments |" in summary
+    assert "| Switched off | ask_broken_rules, judgments |" in summary
     assert "| Mean cost, cold | 1.0 |" in summary
     assert "| Mean cost, in the voice | 0.0 |" in summary
     assert "| Mean cost, after samples | 0.0 |" in summary
@@ -67,6 +67,17 @@ def test_a_run_builds_the_voice_scores_the_held_out_pairs_and_writes_it_all_down
     said = capsys.readouterr().out
     assert "3 pairs learned" in said
     assert "1 held-out pair, 1 scored every way, 0 failed" in said
+
+
+def test_an_edit_that_breaks_a_rule_asks_nothing_and_is_learned(tmp_path: Path) -> None:
+    broken = pair("We ship it.", "We genuinely ship it.", 9)
+    folder = make_set(tmp_path / "set", train=[*habit(), broken])
+    out = tmp_path / "out"
+    assert main(["--rules", str(RULES), "--set", str(folder), "--out", str(out)]) == 0
+    summary = (out / "summary.md").read_text()
+    assert "| Training pairs learned | 4 |" in summary
+    assert "| Waiting on a question | 0 |" in summary
+    assert not (out / "voice" / "questions.jsonl").exists()
 
 
 def test_the_voice_built_keeps_the_rules_folders_switches(tmp_path: Path) -> None:

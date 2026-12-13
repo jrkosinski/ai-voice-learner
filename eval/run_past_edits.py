@@ -91,8 +91,11 @@ def main(argv: list[str], *, voice_model: Callable[[Settings], Model] | None = N
         test = JsonlPairLog(folder / TEST).read()
         # The rules folder's settings, every switch with them. The build consolidates once, with
         # the model, when every pair is in: a voice set to graduate after each learn would do it
-        # with no model and so without the gate.
-        settings = replace(rules.settings, name=NAME, graduation="manual", judgments=0)
+        # with no model and so without the gate. Nothing in the run answers a question, and an
+        # edit that breaks a rule would wait behind one for good: the question is off.
+        settings = replace(
+            rules.settings, name=NAME, ask_broken_rules=False, graduation="manual", judgments=0
+        )
         model = voice_model(settings)
         store = _voice(args.rules, out / "voice", settings)
     except (VoiceFormatError, ValueError, OSError, ModelError) as error:
