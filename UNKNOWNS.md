@@ -2,6 +2,20 @@
 
 What's open, newest first, dated.
 
+## 2026-12-13
+
+- **The rulesets in the repo and the ones GitHub enforces can drift apart.** Review reads
+  `.github/rulesets/` and the tests check it against the workflows; GitHub enforces what was last
+  applied by hand. Comparing the two needs a check that can reach GitHub, which the tests can't
+- **A direct push to main hasn't been tried.** GitHub lists the rules in force on main, and this
+  change merged under them. A push sent to watch it refused would land on main if the pull request
+  rule didn't hold, and with force-pushes refused it would stay in main's history behind a revert
+- **An admin can still move a release tag.** The tag rule binds writers who aren't admins. A tag the
+  owner moves after its release would leave the GitHub release pointing at a commit PyPI's files
+  weren't built from. GitHub's immutable releases setting may close that; it hasn't been looked at
+- **The `pypi` environment's rule is set by hand.** The rulesets are files in the repo; the
+  environment's tag rule is a command in decision 0025, and nothing checks it's still set
+
 ## 2026-12-12
 
 - **The README's example is one draw.** The model sets no temperature, and the first request
@@ -280,11 +294,6 @@ What's open, newest first, dated.
 - **gitleaks catches what its rules know.** A key in a format with no gitleaks rule, or one split
   across lines, gets past it. GitHub's push protection, on for this repo, is a second check at push
   time with its own rules
-- **Nothing in GitHub limits who can tag, or which tags may publish.** Only the owner has write
-  access today. A tag ruleset and a `v*` rule on the `pypi` environment would hold that in GitHub's
-  settings; they wait with protecting main
-- **Main isn't protected yet.** The CI checks have run and can be made required on main; that's put
-  off for now. Until then a failing check doesn't block a merge
 - **The core's standard library list is a first guess.** `PURE_STDLIB` in
   `tests/test_architecture.py` holds modules that plainly do no I/O. The first real core code will
   show what's missing, and each addition is a decision for review

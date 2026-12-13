@@ -468,6 +468,8 @@ downloads for the purpose.
 CI runs the hooks, scans every commit in the history for secrets, builds the wheel and runs the
 tests on every pull request, across the supported Python versions. Dependabot proposes dependency
 updates weekly, and security fixes as soon as they're published. `docs/decisions/0004` says how.
+Main takes changes only through pull requests, and a pull request merges only once the checks
+pass; `docs/decisions/0025` says how.
 
 `CONTRIBUTING.md` says how a change gets in, and which rules the checks hold it to.
 
@@ -487,6 +489,8 @@ that isn't on main, a tag that doesn't match the version, and a version with no 
 Then it builds the package, checks its metadata, publishes it to PyPI through trusted publishing,
 and creates the GitHub release with the changelog section as its notes; a pre-release version gets
 a GitHub pre-release. `docs/decisions/0003-releases.md` says why it works this way.
+
+Only an admin can push a `v*` tag, and only those tags can publish to PyPI.
 
 If a job fails, retry it with "Re-run failed jobs". "Re-run all jobs" uploads to PyPI again, PyPI
 refuses files it already has, and the GitHub release is skipped.

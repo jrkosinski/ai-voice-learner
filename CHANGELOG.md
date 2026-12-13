@@ -9,6 +9,9 @@ its GitHub release notes.
 
 ### Added
 
+- Main protected: changes only through pull requests whose CI checks pass, and release tags made
+  only by an admin, as GitHub rulesets in `.github/rulesets/`; the `pypi` environment deploys only
+  from a release tag
 - Dependabot: weekly grouped updates for the Python packages, the GitHub Actions and the pre-commit
   hooks, each release a week old first
 - A secret scan: gitleaks on staged changes at commit time, and on the whole history in CI
