@@ -26,6 +26,10 @@ What's open, newest first, dated.
 - **The evals don't measure the broken rule's question.** Both switch it off, since nothing in a
   run answers it (decision 0026). What asking costs or saves a person, edits held back until they
   answer, goes unmeasured
+- **A swap into a banned word from another word can still graduate.** A rule's own alternatives
+  aren't offered, but a person who writes a banned word in place of some third word, often enough,
+  makes that word a candidate with the banned word as its alternative. The voice would then send
+  the writer through the banned word to the ban's alternative. Not seen yet
 - **Switching code's counts off changes only what the rules show.** Evidence doesn't act on a rule
   yet, and drafting reads the rules without their `voice` blocks. Until consolidation narrows or
   retires rules by their counts, an ablation with `count_bans` off should cost the same as one with

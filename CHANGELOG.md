@@ -53,7 +53,8 @@ its GitHub release notes.
   `count_bans` in `voice.toml`
 - Word swaps and cuts: counted across the record by code, once a learn, facts left out. A phrase
   taken out often enough is reported as a candidate to ban, with the person's replacements as its
-  alternatives. Switched per voice with `count_swaps` in `voice.toml`
+  alternatives, unless a rule gives it as what to write instead. Switched per voice with
+  `count_swaps` in `voice.toml`
 - Graduation: `consolidate` checks each candidate with the replay gate and writes the ones it lets
   through into the rules, recording every graduation, veto and removal in `graduations.jsonl`. Manual
   or automatic after every learn, and the gate's size, set in `voice.toml`

@@ -191,6 +191,13 @@ def test_a_word_banned_already_is_a_candidate_only_for_alternatives_its_rule_lac
     )
 
 
+def test_what_a_rule_says_to_write_instead_isnt_a_candidate_whatever_its_case() -> None:
+    back = [pair(f"We use {n}.", f"We leverage {n}.") for n in "abc"]
+    assert found(*back, rules=BANNED) == []
+    assert found(*back, rules=BANNED.replace('"use"', '"Use"')) == []
+    assert [candidate.phrase for candidate in found(*back)] == ["use"]
+
+
 def test_candidates_come_most_taken_out_first() -> None:
     edits = [pair(f"It really works, {n}.", f"It works, {n}.") for n in "abcd"]
     edits += [pair(f"We utilize {n}.", f"We use {n}.") for n in "abc"]

@@ -75,9 +75,11 @@ def test_an_edit_that_breaks_a_rule_asks_nothing_and_is_learned(tmp_path: Path) 
     out = tmp_path / "out"
     assert main(["--rules", str(RULES), "--set", str(folder), "--out", str(out)]) == 0
     summary = (out / "summary.md").read_text()
-    assert "| Training pairs learned | 4 |" in summary
     assert "| Waiting on a question | 0 |" in summary
     assert not (out / "voice" / "questions.jsonl").exists()
+    rules = VoiceFolder(out / "voice").load().rules
+    (rule,) = [s for s in rules.sections if any("genuinely" in e.words for e in s.data.banned)]
+    assert rule.data.evidence.against == 1
 
 
 def test_the_voice_built_keeps_the_rules_folders_switches(tmp_path: Path) -> None:

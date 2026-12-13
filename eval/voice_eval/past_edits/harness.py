@@ -41,8 +41,9 @@ from voice_learner.ports.voices import VoiceStore
 class Built:
     """What building the voice did: the pairs it took in, what graduated, what the gate vetoed.
 
-    `questioned` counts the pairs set aside behind a question the learner asked, an edit that
-    breaks a rule, which count toward nothing until it's answered, and nothing answers it here.
+    `questioned` counts the pairs set aside behind a question the learner asked, about an edit that
+    breaks a rule, which count toward nothing until it's answered; nothing answers it here. The
+    voice `eval/run_past_edits.py` builds has the question off, and sets none aside.
     `candidates` counts the patterns still waiting after the consolidation, `problems` says why a
     candidate was skipped, the gate's model failing among them, and `usage` is the gate's.
     """
