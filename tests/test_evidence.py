@@ -6,6 +6,7 @@ from fakes import voice_of
 from voice_learner.core.documents import Evidence, parse_rules
 from voice_learner.core.evidence import Sample, count, key, with_counts
 from voice_learner.core.pairs import Channel, Pair
+from voice_learner.core.voice import Settings
 
 WHEN = datetime(2026, 12, 8, 9, 30, tzinfo=UTC)
 RULES = """\
@@ -219,3 +220,49 @@ def test_the_models_find_on_a_mixed_rule_merges_with_codes() -> None:
         judged_rules=("Banned Words",),
     )
     assert found["Banned Words"] == Evidence(supporting=1, against=1)
+
+
+UNCOUNTED = Settings(name="mine", count_bans=False)
+
+
+def test_with_the_bans_uncounted_code_finds_nothing_in_edits_or_own_writing() -> None:
+    found = count(
+        voice_of(RULES, settings=UNCOUNTED),
+        [
+            pair("It genuinely works.", "It works."),
+            pair("It works.", "It works, so to speak."),
+            pair("", "It genuinely works."),
+        ],
+        (Sample("a.md", "It genuinely works.\n"),),
+        decided={},
+    )
+    assert found == {"Banned Words": Evidence(), "No So": Evidence()}
+
+
+def test_with_the_bans_uncounted_an_answer_about_a_broken_rule_still_counts_as_it_says() -> None:
+    wrong, upheld = ("It works.", "It works, so to speak."), ("It is so.", "It is so, then.")
+    found = count(
+        voice_of(RULES, settings=UNCOUNTED),
+        [pair(*wrong), pair(*upheld)],
+        (),
+        decided={(*wrong, "No So"): True, (*upheld, "No So"): False},
+    )
+    assert found["No So"] == Evidence(against=1)
+
+
+def test_with_the_bans_uncounted_the_models_verdicts_still_count_alone() -> None:
+    judged = dict(
+        [
+            said("It genuinely works.", "Banned Words", False),
+            said("It works, on an ordinary Tuesday.", "Banned Words", True),
+        ]
+    )
+    found = count(
+        voice_of(RULES, settings=UNCOUNTED),
+        [pair("It genuinely works.", "It works, on an ordinary Tuesday.")],
+        (),
+        decided={},
+        judged=judged,
+        judged_rules=("Banned Words",),
+    )
+    assert found["Banned Words"] == Evidence(against=1)

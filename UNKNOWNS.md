@@ -23,6 +23,15 @@ What's open, newest first, dated.
   weren't built from. GitHub's immutable releases setting may close that; it hasn't been looked at
 - **The `pypi` environment's rule is set by hand.** The rulesets are files in the repo; the
   environment's tag rule is a command in decision 0025, and nothing checks it's still set
+- **The evals never answer the broken rule's question.** PRELUDE's learning agent and the
+  past-edits build ask it, as a voice does by default, and nothing in a run answers: an edit that
+  breaks a rule waits for good, and counts nowhere. The past-edits run of 12 December left three
+  waiting. `ask_broken_rules = false` in the evals' settings would let them count; that's the
+  owner's choice, not made yet
+- **Switching code's counts off changes only what the rules show.** Evidence doesn't act on a rule
+  yet, and drafting reads the rules without their `voice` blocks. Until consolidation narrows or
+  retires rules by their counts, an ablation with `count_bans` off should cost the same as one with
+  it on
 
 ## 2026-12-12
 
@@ -276,8 +285,6 @@ What's open, newest first, dated.
   read when a block holds non-English words
 - **Pinning isn't built.** `pinned` is read and written, but nothing yet tells a person's edit to a
   rule from the system's; that comes with layer 3 and the view
-- **The settings hold only a name and the graduation threshold.** Switches for the learning
-  mechanisms join `voice.toml` as each mechanism is built
 
 - **Two writers to one `pairs.jsonl` at once aren't handled.** Each append is one write in append
   mode, and the duplicate check reads the file first; two processes appending together could both

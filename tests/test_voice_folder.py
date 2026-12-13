@@ -75,6 +75,13 @@ def test_reasons_are_read_unless_a_voice_switches_reading_off() -> None:
     assert off.read_reasons is False
 
 
+@pytest.mark.parametrize("switch", ["ask_broken_rules", "count_bans", "count_swaps"])
+def test_each_learning_mechanism_is_on_unless_a_voice_switches_it_off(switch: str) -> None:
+    assert getattr(parse_settings("", default_name="x"), switch) is True
+    off = parse_settings(f"[learning]\n{switch} = false\n", default_name="x")
+    assert getattr(off, switch) is False
+
+
 def test_a_voice_that_names_no_model_leaves_it_to_the_adapter() -> None:
     settings = parse_settings("", default_name="x")
     assert (settings.model, settings.effort) == (None, None)
@@ -100,6 +107,9 @@ def test_a_voice_that_names_no_model_leaves_it_to_the_adapter() -> None:
         ("[model]\nname = 'claude-opus-5-5 '", "name"),
         ("[writing]\ncut_pass = 'yes'", "cut_pass"),
         ("[learning]\nread_reasons = 1", "read_reasons"),
+        ("[learning]\nask_broken_rules = 'no'", "ask_broken_rules"),
+        ("[learning]\ncount_bans = 0", "count_bans"),
+        ("[writing]\ncount_swaps = false", "count_swaps"),
         ("[learning]\ngraduation = 'sometimes'", "graduation"),
         ("[learning]\nreplays = -1", "replays"),
         ("[learning]\nreplays = true", "replays"),
