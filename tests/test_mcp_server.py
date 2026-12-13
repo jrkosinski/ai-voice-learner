@@ -269,7 +269,7 @@ async def test_learn_records_the_edits_since_the_draft_with_their_reason() -> No
     assert not errored
     assert (report["pairs"], report["added"], report["read_as"]) == (1, 1, "note")
     assert (report["rule"], report["rule_added"], report["questions"]) == (None, False, [])
-    assert (report["removed"], report["consolidated"]) == ([], None)
+    assert (report["removed"], report["pinned"], report["consolidated"]) == ([], [], None)
     recorded = served.store.pairs.items
     assert [(pair.before, pair.after) for pair in recorded] == [
         ("We genuinely ship it.", "We ship it.")
@@ -360,6 +360,24 @@ async def test_learn_and_answer_report_the_graduates_found_taken_out() -> None:
     ]
     _, report, _ = await served.call("answer", question=asked.id, tags=["this-once"])
     assert report["removed"] == []
+
+
+@pytest.mark.anyio
+async def test_learn_answer_and_consolidate_report_the_rules_the_person_edited_as_pinned() -> None:
+    served = Served(files={"old.md": "We ship.\n", "new.md": "We ship it.\n"})
+    edited = served.store.voice.rules.source.replace("A list.", "My list.")
+    served.store.voice = voice_of(edited, settings=settings())
+    _, report, _ = await served.call("learn", document="new.md", before="old.md")
+    assert report["pinned"] == ["Banned Words"]
+    asked = Question("Was that this once?", ("p1",), WHEN)
+    served.store.questions.append([asked])
+    served.store.voice = voice_of(edited.replace("My list.", "Mine."), settings=settings())
+    _, report, _ = await served.call("answer", question=asked.id, tags=["this-once"])
+    assert report["pinned"] == []
+    blunt = served.store.voice.rules.source + "\n## Blunt\n\nSay it.\n"
+    served.store.voice = voice_of(blunt, settings=settings(judgments=0))
+    _, report, _ = await served.call("consolidate")
+    assert report["pinned"] == ["Blunt"]
 
 
 @pytest.mark.anyio

@@ -140,13 +140,16 @@ def with_graduated(voice: Voice, candidate: Candidate) -> tuple[Document[RuleDat
     """The voice's rules with the candidate in them, and the title of the rule it went into.
 
     Refused, with a ValueError: a new word the rules ban already; a word banned by a pattern, which
-    takes no alternatives; and a phrase `check` wouldn't find as the person wrote it, punctuation
-    inside it.
+    takes no alternatives; a word banned by a pinned rule, whose bans are the person's to change;
+    and a phrase `check` wouldn't find as the person wrote it, punctuation inside it. A new word
+    goes into Learned Word Choices pinned or not: what the person wrote there stays as it is.
     """
     rules = voice.rules
     alternatives = tuple(alternative for alternative, _ in candidate.swapped_for)
     if candidate.rule is not None:
         data = rules.section(candidate.rule).data
+        if data.pinned:
+            raise ValueError(f"{candidate.rule!r} is pinned: its bans are the person's to change")
         for index, entry in enumerate(data.banned):
             if any(_matches(word, candidate.phrase) for word in entry.words):
                 grown = replace(entry, alternatives=entry.alternatives + alternatives)

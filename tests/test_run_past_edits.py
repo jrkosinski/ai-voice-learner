@@ -12,7 +12,8 @@ from mining_repo import Repo
 from test_past_edits import habit, pair
 from voice_learner.adapters.pair_file import JsonlPairLog
 from voice_learner.adapters.voice_folder import VoiceFolder
-from voice_learner.core.pairs import Pair
+from voice_learner.core.documents import parse_essence
+from voice_learner.core.pairs import Channel, Pair
 from voice_learner.ports.model import Model
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -198,9 +199,27 @@ def test_the_essence_and_the_examples_come_along_with_the_rules(tmp_path: Path) 
     folder = make_set(tmp_path / "set")
     out = tmp_path / "out"
     assert main(["--rules", str(rules), "--set", str(folder), "--out", str(out)]) == 0
-    assert (out / "voice" / "Essence.md").read_text() == "## Blunt\n\nSays it.\n"
+    essence = parse_essence((out / "voice" / "Essence.md").read_text())
+    assert essence.without_blocks() == "## Blunt\n\nSays it.\n"
     assert (out / "voice" / "EditPatterns.md").read_text() == "# Pairs\n"
     assert "not copied" not in (out / "voice" / "pairs.jsonl").read_text()
+
+
+def test_the_rules_it_starts_from_are_the_persons_and_pinned(tmp_path: Path) -> None:
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    (rules / "WritingStyle.md").write_text("## 1. Plain\n\nSay it plainly.\n")
+    (rules / "Essence.md").write_text("## Blunt\n\nSays it.\n")
+    out = tmp_path / "out"
+    assert (
+        main(["--rules", str(rules), "--set", str(make_set(tmp_path / "set")), "--out", str(out)])
+        == 0
+    )
+    voice = VoiceFolder(out / "voice").load()
+    assert voice.rules.section("Plain").data.pinned
+    assert voice.essence.section("Blunt").data.pinned
+    pairs = JsonlPairLog(out / "voice" / "pairs.jsonl").read()
+    assert not [pair for pair in pairs if pair.channel is Channel.LAYER_EDIT]
 
 
 def test_the_subscription_is_the_default_backend(

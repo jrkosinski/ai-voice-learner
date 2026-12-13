@@ -36,13 +36,18 @@ class PairFormatError(ValueError):
 
 
 class Channel(StrEnum):
-    """How a correction came in."""
+    """How a correction came in.
+
+    `LAYER_EDIT` is the person's edit to the voice's own rules or essence, a section at a time
+    (`voice_learner.core.layers`); the learner doesn't learn from it.
+    """
 
     FILE_EDIT = "file_edit"
     BEFORE_AFTER = "before_after"
     INSTRUCTION = "instruction"
     PICK = "pick"
     REGENERATE = "regenerate"
+    LAYER_EDIT = "layer_edit"
 
 
 class Context(Mapping[str, str]):

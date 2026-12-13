@@ -173,7 +173,9 @@ class FakeVoiceStore:
     """A `VoiceStore` in memory: the voice, its records and samples, and the rules saved.
 
     Saving refuses rules that weren't read from the voice as it stands, as a folder refuses a file
-    changed since it was read; `fail_save` makes it fail as a read-only one would.
+    changed since it was read; `fail_save` makes it fail as a read-only one would. It keeps a copy
+    of what it last wrote, the voice as given to begin with; with `first_sight`, it has written
+    nothing yet.
     """
 
     voice: Voice = field(default_factory=voice_of)
@@ -184,6 +186,21 @@ class FakeVoiceStore:
     saved: list[str] = field(default_factory=list)
     fail_save: Exception | None = None
     writing: list[Sample] = field(default_factory=list)
+    first_sight: bool = False
+    written: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Take the voice as given for what the system last wrote, unless it's seen afresh."""
+        if not self.first_sight:
+            self.written = {"rules": self.voice.rules.source, "essence": self.voice.essence.source}
+
+    def written_rules(self) -> str | None:
+        """The rules as the system last wrote them."""
+        return self.written.get("rules")
+
+    def written_essence(self) -> str | None:
+        """The essence as the system last wrote it."""
+        return self.written.get("essence")
 
     def load(self) -> Voice:
         """The voice as it stands."""
@@ -202,10 +219,12 @@ class FakeVoiceStore:
         saved = parse_rules(rules.render())
         self.voice = replace(self.voice, rules=saved)
         self.saved.append(saved.source)
+        self.written["rules"] = saved.source
         return saved
 
     def save_essence(self, essence: Document[ClaimData]) -> Document[ClaimData]:
         """Keep the essence."""
         saved = parse_essence(essence.render())
         self.voice = replace(self.voice, essence=saved)
+        self.written["essence"] = saved.source
         return saved

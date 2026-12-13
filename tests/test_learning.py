@@ -1432,3 +1432,156 @@ def test_the_samples_are_judged_as_own_writing(tmp_path: Path) -> None:
     assert (folder / "judgments.jsonl").exists()
     assert len(store.judgments.read()) == 2
     assert "own = 2" in (folder / "WritingStyle.md").read_text(encoding="utf-8")
+
+
+# The person's edits to the rules and the essence.
+
+NOTED = BANNED.replace("## 1. Banned Words\n", "## 1. Banned Words\n\nNever these.\n")
+
+
+def layer_pairs(store: FakeVoiceStore) -> list[Pair]:
+    return [pair for pair in store.pairs.items if pair.channel is Channel.LAYER_EDIT]
+
+
+def test_a_rule_the_person_edited_is_recorded_and_pinned_at_the_next_learn() -> None:
+    store = settled()
+    store.voice = replace(store.voice, rules=parse_rules(NOTED))
+    learned = learn_from_texts("We ship it.\n", "We ship it soon.\n", store=store, now=WHEN)
+    assert learned.pinned == ("Banned Words",)
+    (edit,) = layer_pairs(store)
+    assert "Never these." in edit.after
+    assert "Never these." not in edit.before
+    assert store.voice.rules.section("Banned Words").data.pinned
+    assert edit not in learnable(store.pairs.read(), store.questions.read())
+
+
+def test_a_recount_notices_an_edit_when_no_count_changed() -> None:
+    store = settled()
+    store.voice = replace(store.voice, rules=parse_rules(NOTED))
+    counted = recount(store, now=LATER)
+    assert counted.pinned == ("Banned Words",)
+    assert len(store.saved) == 1
+    assert recount(store, now=LATER).pinned == ()
+    assert len(store.saved) == 1
+
+
+def test_a_voice_seen_for_the_first_time_has_every_rule_pinned_and_nothing_recorded() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED + "\n" + PROSE), first_sight=True)
+    counted = recount(store, now=WHEN)
+    assert counted.pinned == ("Banned Words", "Say the Thing")
+    assert store.pairs.items == []
+    assert store.written_rules() == store.voice.rules.source
+
+
+def test_the_essence_the_person_edited_is_recorded_at_layer_three_and_pinned() -> None:
+    store = settled()
+    store.voice = replace(store.voice, essence=parse_essence("## Plain\n\nPlain and blunt.\n"))
+    counted = recount(store, now=LATER)
+    assert counted.pinned == ("Plain",)
+    assert store.voice.essence.section("Plain").data.pinned
+    (edit,) = layer_pairs(store)
+    assert (edit.before, edit.context["layer"]) == ("", "3")
+
+
+def test_a_rule_a_reason_states_is_saved_with_the_persons_edit_noticed_first() -> None:
+    store = FakeVoiceStore(voice=voice_with(BANNED))
+    store.voice = replace(store.voice, rules=parse_rules(NOTED))
+    model = reply(reading="rule", title="Plain Verbs", rule="Say what happens.")
+    learn_from_texts(
+        "We ship it.\n",
+        "We ship it now.\n",
+        store=store,
+        now=LATER,
+        reason=Reason(text="always plain verbs"),
+        model=model,
+    )
+    assert store.voice.rules.section("Banned Words").data.pinned
+    assert not store.voice.rules.section("Plain Verbs").data.pinned
+    assert len(layer_pairs(store)) == 1
+
+
+def test_a_copy_that_cant_be_read_leaves_the_learn_done_and_says_why() -> None:
+    class Unreadable(FakeVoiceStore):
+        def written_rules(self) -> str | None:
+            raise VoiceFormatError(".written/WritingStyle.md: not valid UTF-8")
+
+    store = Unreadable(voice=voice_with(BANNED))
+    learned = learn_from_texts("It is genuinely done.\n", "It is done.\n", store=store, now=WHEN)
+    assert learned.uncounted is not None
+    assert ".written/WritingStyle.md" in learned.uncounted
+    assert store.saved == []
+
+
+PINNED = '## 1. Banned Words\n\n```voice\npinned = true\n\n[[banned]]\nword = "genuinely"\n```\n'
+
+
+def test_consolidation_leaves_a_pinned_rules_bans_as_they_are_and_says_so() -> None:
+    store = FakeVoiceStore(
+        voice=Voice(Settings(name="mine", replays=0), parse_rules(PINNED), parse_essence(""), "")
+    )
+    for minutes in range(3):
+        now = WHEN + timedelta(minutes=minutes)
+        learn_from_texts(
+            f"It is genuinely {minutes}.\n", f"It is truly {minutes}.\n", store=store, now=now
+        )
+    done = consolidate(store, now=LATER)
+    assert done.graduated == ()
+    ((phrase, why),) = done.skipped
+    assert phrase == "genuinely"
+    assert "pinned" in why
+    assert store.voice.rules.section("Banned Words").data.banned[0].alternatives == ()
+
+
+def test_a_new_word_still_graduates_into_learned_word_choices_once_the_person_edited_it() -> None:
+    store = settled(replays=0)
+    habit(store)
+    consolidate(store, now=LATER)
+    learned = store.voice.rules.section(LEARNED).text
+    store.voice = replace(
+        store.voice,
+        rules=parse_rules(store.voice.rules.source.replace(learned, learned + "Mine now.\n\n")),
+    )
+    assert recount(store, now=LATER).pinned == (LEARNED,)
+    for minutes in range(20, 23):
+        now = WHEN + timedelta(minutes=minutes)
+        learn_from_texts(
+            f"We leverage {minutes}.\n", f"We apply {minutes}.\n", store=store, now=now
+        )
+    assert [g.phrase for g in consolidate(store, now=LATER).graduated] == ["leverage"]
+
+
+def test_consolidation_pins_a_rule_the_person_just_edited_before_anything_graduates() -> None:
+    store = settled(replays=0)
+    for minutes in range(3):
+        now = WHEN + timedelta(minutes=minutes)
+        learn_from_texts(
+            f"It is genuinely {minutes}.\n", f"It is truly {minutes}.\n", store=store, now=now
+        )
+    store.voice = replace(store.voice, rules=parse_rules(NOTED))
+    done = consolidate(store, now=LATER)
+    assert done.graduated == ()
+    assert [phrase for phrase, _ in done.skipped] == ["genuinely"]
+    assert done.pinned == ("Banned Words",)
+    assert store.voice.rules.section("Banned Words").data.banned[0].alternatives == ()
+    assert len(layer_pairs(store)) == 1
+
+
+def test_a_recount_that_cant_save_the_persons_edit_says_so() -> None:
+    store = settled()
+    store.voice = replace(store.voice, rules=parse_rules(NOTED))
+    store.fail_save = OSError(30, "Read-only file system")
+    with pytest.raises(LearningError, match="can't be saved: Read-only file system"):
+        recount(store, now=LATER)
+
+
+def test_an_essence_copy_that_cant_be_read_leaves_the_rules_counted_and_says_why() -> None:
+    class Unreadable(FakeVoiceStore):
+        def written_essence(self) -> str | None:
+            raise VoiceFormatError(".written/Essence.md: not valid UTF-8")
+
+    store = Unreadable(voice=voice_with(BANNED))
+    learned = learn_from_texts("It is genuinely done.\n", "It is done.\n", store=store, now=WHEN)
+    assert learned.uncounted is not None
+    assert "essence" in learned.uncounted
+    assert ".written/Essence.md" in learned.uncounted
+    assert len(store.saved) == 1

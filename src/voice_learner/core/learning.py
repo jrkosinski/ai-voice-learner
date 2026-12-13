@@ -43,6 +43,12 @@ on its own.
 
 `consolidate` graduates the candidates the replay gate lets through into the rules, and records
 what became of each. With the voice's `graduation` automatic, it runs after every learn.
+
+The system saves the rules whole, and a save would take in whatever the person changed in them
+since the system last saved: every save of the rules first records the person's edits to them as
+pairs and pins the sections edited (`voice_learner.core.layers`). A count notices edits to the rules
+and the essence even when no count changed, and saves them pinned. The learner doesn't learn from
+those pairs. A copy of what was last saved that can't be read stops the save, and says why.
 """
 
 from __future__ import annotations
@@ -57,6 +63,7 @@ from voice_learner.core.evidence import Sample, count, with_counts
 from voice_learner.core.graduation import Graduation, Outcome, gate, review, with_graduated
 from voice_learner.core.hunks import hunks
 from voice_learner.core.judging import judge, judged_rules, pending, valid
+from voice_learner.core.layers import edited, notice_essence, notice_rules
 from voice_learner.core.pairs import Channel, Context, Pair, Reason
 from voice_learner.core.questions import Answer, Question, broken_rules
 from voice_learner.core.reasons import (
@@ -105,9 +112,10 @@ class Learned:
     why the evidence wasn't counted again. `judged` is how many edits and paragraphs the model
     judged against the rules code can't check, and `waiting` how many still wait. `candidates` are
     the phrases the person has taken out of drafts often enough that the voice could ban them, and
-    `removed` the graduates found taken out of the rules. With the voice's `graduation` automatic,
-    `consolidated` is what the consolidation after the learn did, and `unconsolidated` why it
-    couldn't run, when it failed. `usage` is what reading the reason, the judging and the
+    `removed` the graduates found taken out of the rules. `pinned` names the rules and claims the
+    person edited since the system last saved them, pinned now. With the voice's `graduation`
+    automatic, `consolidated` is what the consolidation after the learn did, and `unconsolidated`
+    why it couldn't run, when it failed. `usage` is what reading the reason, the judging and the
     consolidation used.
     """
 
@@ -123,6 +131,7 @@ class Learned:
     waiting: int = 0
     candidates: tuple[Candidate, ...] = ()
     removed: tuple[Graduation, ...] = ()
+    pinned: tuple[str, ...] = ()
     consolidated: Consolidated | None = None
     unconsolidated: str | None = None
     usage: Usage = field(default_factory=Usage)
@@ -134,8 +143,9 @@ class Answered:
 
     `uncounted` says why the evidence wasn't counted again after it, when it couldn't be; `judged`
     and `waiting` are the edits and paragraphs the model judged, and those still waiting;
-    `candidates` are the phrases taken out often enough to ban, counting the pairs it let in, and
-    `removed` the graduates found taken out of the rules.
+    `candidates` are the phrases taken out often enough to ban, counting the pairs it let in,
+    `removed` the graduates found taken out of the rules, and `pinned` the rules and claims the
+    person edited, pinned now.
     """
 
     answer: Answer
@@ -146,6 +156,7 @@ class Answered:
     waiting: int = 0
     candidates: tuple[Candidate, ...] = ()
     removed: tuple[Graduation, ...] = ()
+    pinned: tuple[str, ...] = ()
     usage: Usage = field(default_factory=Usage)
 
 
@@ -226,7 +237,7 @@ def answer_question(
         pairs = {pair.id: pair for pair in _pairs(store)}
         edits = [(pairs[key].before, pairs[key].after) for key in asked.pairs if key in pairs]
         read = _read(reason, edits, voice, model, now, asked=asked.text, broken=asked.rule)
-    _save_rules(store, read)
+    pinned = _save_rules(store, read, now)
     answer = Answer(question, reason, now, read.reading if read.by_model else None)
     try:
         store.questions.append([answer])
@@ -244,6 +255,7 @@ def answer_question(
         counted.waiting,
         counted.candidates,
         counted.removed,
+        pinned + counted.pinned,
         read.usage + counted.usage,
     )
 
@@ -255,12 +267,14 @@ class Counted:
     `candidates` are the phrases the person took out of drafts, net of putting them back, at least
     the voice's `graduate_after` times (`voice_learner.core.swaps`). `judged` is how many edits and
     paragraphs the model judged this time, and `waiting` how many still wait for a verdict;
-    `usage` is what the judging used.
+    `usage` is what the judging used. `pinned` names the rules and claims the person edited since
+    the system last saved them, pinned now.
     """
 
     counts: dict[str, Evidence]
     candidates: tuple[Candidate, ...] = ()
     removed: tuple[Graduation, ...] = ()
+    pinned: tuple[str, ...] = ()
     skipped: str | None = None
     judged: int = 0
     waiting: int = 0
@@ -274,23 +288,25 @@ def recount(store: VoiceStore, *, now: datetime, model: Model | None = None) -> 
     put to it first, up to the voice's `judgments`, and its verdicts kept. Samples that can't be
     read are left out, and the edits counted without them. The word swaps and cuts are counted too,
     and come back as candidates, less the ones held back (`voice_learner.core.graduation`); a
-    graduate the person has taken out is recorded.
+    graduate the person has taken out is recorded. The person's edits to the rules and the essence
+    are recorded and saved pinned, whether or not a count changed.
     """
     _check_time(now)
-    counted, rules, removed = _tally(store, now, model)
-    if rules is not None:
-        _save_counts(store, rules)
+    counted, voice, rules, removed = _tally(store, now, model)
+    pinned, problems = _keep(store, voice, rules, now)
+    if problems:
+        raise LearningError("; ".join(problems))
     _record_removed(store, removed)
-    return counted
+    return replace(counted, pinned=pinned)
 
 
 def _tally(
     store: VoiceStore, now: datetime, model: Model | None
-) -> tuple[Counted, Document[RuleData] | None, list[Graduation]]:
+) -> tuple[Counted, Voice, Document[RuleData], list[Graduation]]:
     """Judge what waits, count everything, and find what the person took out of the rules.
 
-    Returns the counts and candidates, the rules when the counts changed them, and a record of each
-    graduate taken out.
+    Returns the counts and candidates, the voice as read, its rules with the counts in them, and a
+    record of each graduate taken out.
     """
     try:
         voice = store.load()
@@ -331,10 +347,17 @@ def _tally(
         eligible, removed = review(
             found, records, voice.rules, counts=taken_out(pairs), threshold=threshold, now=now
         )
-    changed = rules if rules is not voice.rules else None
     skipped = "; ".join(problems) or None
-    counted = Counted(counts, tuple(eligible), tuple(removed), skipped, judged, waiting, usage)
-    return counted, changed, removed
+    counted = Counted(
+        counts,
+        tuple(eligible),
+        tuple(removed),
+        skipped=skipped,
+        judged=judged,
+        waiting=waiting,
+        usage=usage,
+    )
+    return counted, voice, rules, removed
 
 
 def _judged(
@@ -388,11 +411,48 @@ def _record_removed(store: VoiceStore, removed: list[Graduation]) -> None:
             raise LearningError(message) from error
 
 
-def _save_counts(store: VoiceStore, rules: Document[RuleData]) -> None:
+def _keep(
+    store: VoiceStore, voice: Voice, rules: Document[RuleData], now: datetime
+) -> tuple[tuple[str, ...], list[str]]:
+    """Save the counted rules, and the essence, with the person's edits recorded and pinned.
+
+    The rules are saved when the counts changed them or the person edited them, and the essence
+    when the person edited it. Returns the titles pinned, and what couldn't be saved.
+    """
+    pinned: tuple[str, ...] = ()
+    problems: list[str] = []
     try:
-        store.save_rules(rules)
+        written = store.written_rules()
+        if rules is not voice.rules or edited(rules, written):
+            pinned += _save(store, rules, written, now)
     except (ValueError, OSError) as error:
-        raise LearningError(f"the evidence can't be saved: {_cause(error)}") from error
+        problems.append(f"the evidence can't be saved: {_cause(error)}")
+    try:
+        written = store.written_essence()
+        if edited(voice.essence, written):
+            noticed = notice_essence(voice.essence, written, now=now)
+            if noticed.pairs:
+                store.pairs.append(noticed.pairs)
+            store.save_essence(noticed.document)
+            pinned += noticed.pinned
+    except (ValueError, OSError) as error:
+        problems.append(f"the person's edits to the essence can't be saved: {_cause(error)}")
+    return pinned, problems
+
+
+def _save(
+    store: VoiceStore, rules: Document[RuleData], written: str | None, now: datetime
+) -> tuple[str, ...]:
+    """Save the rules, the person's edits since `written` recorded first and pinned in them.
+
+    Returns the titles pinned. Raises ValueError or OSError: the copy can't be read as rules, or
+    the edits can't be recorded, or the rules can't be saved.
+    """
+    noticed = notice_rules(rules, written, now=now)
+    if noticed.pairs:
+        store.pairs.append(noticed.pairs)
+    store.save_rules(noticed.document)
+    return noticed.pinned
 
 
 def _decided(
@@ -420,20 +480,17 @@ def _counted(store: VoiceStore, now: datetime, model: Model | None) -> Counted:
     Counts that can't be saved, or removals that can't be recorded, leave the rest counted.
     """
     try:
-        counted, rules, removed = _tally(store, now, model)
+        counted, voice, rules, removed = _tally(store, now, model)
     except LearningError as error:
         return Counted({}, skipped=str(error))
     problems = [counted.skipped] if counted.skipped else []
-    try:
-        if rules is not None:
-            _save_counts(store, rules)
-    except LearningError as error:
-        problems.append(str(error))
+    pinned, unsaved = _keep(store, voice, rules, now)
+    problems += unsaved
     try:
         _record_removed(store, removed)
     except LearningError as error:
         problems.append(str(error))
-    return replace(counted, skipped="; ".join(problems) or None)
+    return replace(counted, pinned=pinned, skipped="; ".join(problems) or None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -441,15 +498,17 @@ class Consolidated:
     """What a consolidation did.
 
     The candidates it graduated and the ones the replay gate vetoed; the graduates it found taken
-    out; the candidates it skipped, each with why; why the evidence wasn't counted again after it,
-    when it couldn't be; the edits and paragraphs the model judged in the recount, and those still
-    waiting; the candidates still open after it; and what the gate and the judging used.
+    out; the candidates it skipped, each with why; the rules and claims the person edited, pinned
+    now; why the evidence wasn't counted again after it, when it couldn't be; the edits and
+    paragraphs the model judged in the recount, and those still waiting; the candidates still open
+    after it; and what the gate and the judging used.
     """
 
     graduated: tuple[Graduation, ...] = ()
     vetoed: tuple[Graduation, ...] = ()
     removed: tuple[Graduation, ...] = ()
     skipped: tuple[tuple[str, str], ...] = ()
+    pinned: tuple[str, ...] = ()
     uncounted: str | None = None
     judged: int = 0
     waiting: int = 0
@@ -461,7 +520,9 @@ def consolidate(store: VoiceStore, *, now: datetime, model: Model | None = None)
     """Graduate the candidates the replay gate lets through into the rules, and record them all.
 
     With the voice's `replays` at 0 the gate is off, and candidates graduate with no model. The
-    rules are saved first, and the records after: rules that can't be saved record nothing.
+    person's edits to the rules are noticed first, and pinned before anything graduates. The rules
+    are saved first, with those edits recorded just before, and the graduations after: rules that
+    can't be saved record no graduation.
     """
     _check_time(now)
     try:
@@ -469,6 +530,8 @@ def consolidate(store: VoiceStore, *, now: datetime, model: Model | None = None)
         entries = store.questions.read()
         recorded = store.pairs.read()
         records = store.graduations.read()
+        written = store.written_rules()
+        noticed = notice_rules(voice.rules, written, now=now)
     except (ValueError, OSError) as error:
         raise LearningError(f"the voice can't be read: {_cause(error)}") from error
     settings = voice.settings
@@ -482,7 +545,7 @@ def consolidate(store: VoiceStore, *, now: datetime, model: Model | None = None)
         threshold=settings.graduate_after,
         now=now,
     )
-    rules = voice.rules
+    rules = noticed.document
     graduated: list[Graduation] = []
     vetoed: list[Graduation] = []
     skipped: list[tuple[str, str]] = []
@@ -539,11 +602,13 @@ def consolidate(store: VoiceStore, *, now: datetime, model: Model | None = None)
                 distances,
             )
         )
-    if rules is not voice.rules:
+    if rules is not voice.rules or edited(voice.rules, written):
         try:
+            if noticed.pairs:
+                store.pairs.append(noticed.pairs)
             store.save_rules(rules)
         except (ValueError, OSError) as error:
-            message = f"the graduates can't be saved: {_cause(error)}; nothing was recorded"
+            message = f"the rules can't be saved: {_cause(error)}; no graduation was recorded"
             raise LearningError(message, usage=usage) from error
     if removed or graduated or vetoed:
         try:
@@ -558,6 +623,7 @@ def consolidate(store: VoiceStore, *, now: datetime, model: Model | None = None)
         tuple(vetoed),
         tuple(removed) + counted.removed,
         tuple(skipped),
+        noticed.pinned + counted.pinned,
         counted.skipped,
         counted.judged,
         counted.waiting,
@@ -594,7 +660,10 @@ def _cause(error: ValueError | OSError) -> str:
 
 
 def learnable(pairs: Iterable[Pair], entries: Iterable[Question | Answer]) -> list[Pair]:
-    """The pairs the learner learns from: all but the one-offs and those waiting on an answer."""
+    """The pairs the learner learns from: all but the one-offs and those waiting on an answer.
+
+    The person's edits to the voice's own rules and essence are kept from it too.
+    """
     questions: dict[str, list[Question]] = {}
     answers: dict[str, Answer] = {}
     for entry in entries:
@@ -605,7 +674,7 @@ def learnable(pairs: Iterable[Pair], entries: Iterable[Question | Answer]) -> li
             answers.setdefault(entry.question, entry)
     kept: list[Pair] = []
     for pair in pairs:
-        if _one_off(pair.reason, pair.context.get(READ_AS)):
+        if pair.channel is Channel.LAYER_EDIT or _one_off(pair.reason, pair.context.get(READ_AS)):
             continue
         asked = questions.get(pair.id, [])
         if any(question.id not in answers for question in asked):
@@ -659,7 +728,7 @@ def _record(
         questions.append(_unclear(store, read.question, pairs, now, usage))
     if reason is None and voice is not None and voice.settings.ask_broken_rules:
         questions += _broken(voice, pairs, now)
-    _save_rules(store, read)
+    pinned = _save_rules(store, read, now)
     if questions:
         try:
             store.questions.append(questions)
@@ -676,9 +745,11 @@ def _record(
     consolidated, unconsolidated, spent = _automatic(store, model, now)
     uncounted, offered, removed = counted.skipped, counted.candidates, counted.removed
     judged, waiting = counted.judged, counted.waiting
+    pinned += counted.pinned
     if consolidated is not None:
         uncounted, offered = consolidated.uncounted, consolidated.candidates
         removed += consolidated.removed
+        pinned += consolidated.pinned
         judged, waiting = judged + consolidated.judged, max(waiting - consolidated.judged, 0)
     return Learned(
         pairs=pairs,
@@ -693,6 +764,7 @@ def _record(
         waiting=waiting,
         candidates=offered,
         removed=removed,
+        pinned=pinned,
         consolidated=consolidated,
         unconsolidated=unconsolidated,
         usage=usage + counted.usage + spent,
@@ -739,13 +811,16 @@ def _read(
         raise LearningError(f"{error}; nothing was recorded", usage=error.usage) from error
 
 
-def _save_rules(store: VoiceStore, read: Read | None) -> None:
-    """Save the rules as a reason changed them, before anything is recorded."""
+def _save_rules(store: VoiceStore, read: Read | None, now: datetime) -> tuple[str, ...]:
+    """Save the rules as a reason changed them, before anything is recorded.
+
+    The person's edits to them are recorded first and pinned; returns the titles pinned.
+    """
     if read is None or read.rules is None:
-        return
+        return ()
     try:
-        store.save_rules(read.rules)
-    except (VoiceFormatError, OSError) as error:
+        return _save(store, read.rules, store.written_rules(), now)
+    except (ValueError, OSError) as error:
         cause = error.strerror if isinstance(error, OSError) else str(error)
         raise LearningError(
             f"the rule {read.rule!r} couldn't be saved: {cause}; nothing was recorded",

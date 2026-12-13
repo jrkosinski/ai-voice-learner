@@ -284,6 +284,66 @@ def test_the_essence_saves_the_same_way(tmp_path: Path) -> None:
     assert not (folder / "Essence.md").exists()
 
 
+# What the system wrote.
+
+
+def test_a_voice_the_system_never_saved_has_no_copy_of_what_it_wrote(tmp_path: Path) -> None:
+    store = VoiceFolder(make_voice(tmp_path, **{"WritingStyle.md": RULES}))
+    assert (store.written_rules(), store.written_essence()) == (None, None)
+
+
+def test_saving_keeps_a_copy_of_what_it_wrote_in_a_hidden_folder(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
+    store = VoiceFolder(folder)
+    saved = store.save_rules(store.load().rules.with_data("Banned Words", RuleData(pinned=True)))
+    assert store.written_rules() == saved.source
+    assert (folder / ".written" / "WritingStyle.md").read_bytes().decode() == saved.source
+    assert store.load().rules.source == saved.source
+
+
+def test_a_save_that_changed_nothing_still_keeps_its_copy(tmp_path: Path) -> None:
+    store = VoiceFolder(make_voice(tmp_path, **{"WritingStyle.md": RULES}))
+    store.save_rules(store.load().rules)
+    assert store.written_rules() == RULES
+
+
+def test_the_essence_keeps_its_copy_the_same_way_and_no_file_is_made(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    store = VoiceFolder(folder)
+    store.save_essence(store.load().essence)
+    assert store.written_essence() == ""
+    assert not (folder / "Essence.md").exists()
+
+
+def test_a_save_refused_keeps_no_copy(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
+    store = VoiceFolder(folder)
+    rules = store.load().rules
+    (folder / "WritingStyle.md").write_text(RULES + "\n## Added by Hand\n", encoding="utf-8")
+    with pytest.raises(VoiceFormatError):
+        store.save_rules(rules)
+    assert store.written_rules() is None
+
+
+def test_a_copy_that_cant_be_kept_fails_the_save_and_leaves_no_temporary_file(
+    tmp_path: Path,
+) -> None:
+    folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
+    (folder / ".written" / "WritingStyle.md").mkdir(parents=True)
+    store = VoiceFolder(folder)
+    with pytest.raises(IsADirectoryError):
+        store.save_rules(store.load().rules)
+    assert [path.name for path in (folder / ".written").iterdir()] == ["WritingStyle.md"]
+
+
+def test_a_copy_that_isnt_text_is_a_format_error_naming_it(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    (folder / ".written").mkdir()
+    (folder / ".written" / "WritingStyle.md").write_bytes(b"\xff")
+    with pytest.raises(VoiceFormatError, match=r"\.written/WritingStyle\.md"):
+        VoiceFolder(folder).written_rules()
+
+
 def test_saving_returns_the_document_as_saved_and_saves_chain(tmp_path: Path) -> None:
     folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
     store = VoiceFolder(folder)

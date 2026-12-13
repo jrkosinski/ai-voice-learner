@@ -47,13 +47,23 @@ class VoiceStore(Protocol):
     def save_rules(self, rules: Document[RuleData]) -> Document[RuleData]:
         """Write the rules back, refusing if the file changed since they were read.
 
-        Returns the rules as saved; the next change starts from them.
+        Returns the rules as saved; the next change starts from them. A save that isn't refused
+        keeps a copy of what it wrote, changed or not.
         """
         ...
 
     def save_essence(self, essence: Document[ClaimData]) -> Document[ClaimData]:
         """Write the essence back, refusing if the file changed since it was read.
 
-        Returns the essence as saved; the next change starts from it.
+        Returns the essence as saved; the next change starts from it. A save that isn't refused
+        keeps a copy of what it wrote, changed or not.
         """
+        ...
+
+    def written_rules(self) -> str | None:
+        """The rules as the system last saved them, or None if it never has."""
+        ...
+
+    def written_essence(self) -> str | None:
+        """The essence as the system last saved it, or None if it never has."""
         ...
