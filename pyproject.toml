@@ -117,7 +117,9 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-socket>=0.8.1",
+    "pyyaml>=6.0.4",
     "ruff>=0.17.6",
+    "types-pyyaml>=6.0.12.20261206",
 ]
 release = [
     "twine>=7.0.0",
