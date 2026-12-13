@@ -1,10 +1,10 @@
 """GitHub's rules for the repo, kept in `.github/rulesets/`, agree with the workflows they guard.
 
-GitHub names a required check by its job's name, with the matrix values filled in. A job renamed
-or a Python version added to the matrix, without the same change to the ruleset, leaves a check
-nothing reports and blocks every pull request; a job left out of the ruleset isn't required at
-all. These tests hold the two in step. Applying a ruleset to GitHub is a separate step, in
-`docs/decisions/0025-main-and-the-release-tags.md`.
+GitHub names a required check by its job's name, with the matrix values filled in. A job renamed,
+or a Python version taken out of the matrix, without the same change to the ruleset, leaves a
+required check that nothing reports, and every pull request waits on it. A job or a version added
+without it isn't required at all. These tests hold the two in step. Applying a ruleset to GitHub
+is a separate step, in `docs/decisions/0025-main-and-the-release-tags.md`.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +56,9 @@ def rules(loaded: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def filled_in(template: str, values: dict[str, Any]) -> str:
+    # A name that uses no matrix value gets them all, in parentheses, in the matrix's order.
+    if values and not MATRIX_VALUE.search(template):
+        return f"{template} ({', '.join(str(value) for value in values.values())})"
     return MATRIX_VALUE.sub(lambda found: str(values[found[1]]), template)
 
 
@@ -62,11 +66,13 @@ def check_names(loaded: dict[str, Any]) -> set[str]:
     """Every check a workflow's jobs report, named as GitHub names them."""
     names = set()
     for job_id, job in loaded["jobs"].items():
+        if "uses" in job:
+            # GitHub names those `<this job> / <the called job>`.
+            raise ValueError(f"{job_id}: this test can't name a reusable workflow's jobs")
         template = job.get("name", job_id)
         matrix = job.get("strategy", {}).get("matrix", {})
-        assert not {"include", "exclude"} & set(matrix), (
-            f"{job_id}: a matrix with include or exclude needs this test taught to expand it"
-        )
+        if {"include", "exclude"} & set(matrix):
+            raise ValueError(f"{job_id}: this test can't expand a matrix with include or exclude")
         keys = list(matrix)
         for values in itertools.product(*(matrix[key] for key in keys)):
             names.add(filled_in(template, dict(zip(keys, values, strict=True))))
@@ -77,6 +83,32 @@ def test_every_ci_job_is_a_required_check_on_main() -> None:
     required = rules(ruleset("main.json"))["required_status_checks"]["parameters"]
     contexts = {check["context"] for check in required["required_status_checks"]}
     assert contexts == check_names(workflow("ci.yml"))
+
+
+def test_check_names_add_the_matrix_values_to_a_name_without_them() -> None:
+    loaded = {
+        "jobs": {
+            "build": {"strategy": {"matrix": {"python": ["3.12"], "os": ["linux", "macos"]}}},
+            "tests": {"name": "Tests", "strategy": {"matrix": {"python": ["3.13"]}}},
+        }
+    }
+    assert check_names(loaded) == {
+        "build (3.12, linux)",
+        "build (3.12, macos)",
+        "Tests (3.13)",
+    }
+
+
+def test_check_names_refuse_a_reusable_workflow_job() -> None:
+    loaded = {"jobs": {"ci": {"name": "CI", "uses": "./.github/workflows/ci.yml"}}}
+    with pytest.raises(ValueError, match="reusable workflow"):
+        check_names(loaded)
+
+
+def test_check_names_refuse_a_matrix_they_cant_expand() -> None:
+    loaded = {"jobs": {"tests": {"strategy": {"matrix": {"python": ["3.12"], "include": []}}}}}
+    with pytest.raises(ValueError, match="include or exclude"):
+        check_names(loaded)
 
 
 def test_check_names_fill_in_the_matrix() -> None:
@@ -134,6 +166,8 @@ def test_a_pull_request_needs_no_approval() -> None:
     # request. The review is the one logged on it.
     review = rules(ruleset("main.json"))["pull_request"]["parameters"]
     assert review["required_approving_review_count"] == 0
+    assert review["required_reviewers"] == []
+    assert review["require_extra_approval_for_unattributed_changes"] is False
 
 
 def test_the_tag_rules_cover_every_tag_that_releases() -> None:

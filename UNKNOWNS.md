@@ -8,8 +8,8 @@ What's open, newest first, dated.
   `.github/rulesets/` and the tests check it against the workflows; GitHub enforces what was last
   applied by hand. Comparing the two needs a check that can reach GitHub, which the tests can't
 - **A direct push to main hasn't been tried.** GitHub lists the rules in force on main, and this
-  change merged under them. A push sent to watch it refused would land on main if the rule didn't
-  hold, and a rule that held would leave no way to take it back off
+  change merged under them. A push sent to watch it refused would land on main if the pull request
+  rule didn't hold, and with force-pushes refused it would stay in main's history behind a revert
 - **An admin can still move a release tag.** The tag rule binds writers who aren't admins. A tag the
   owner moves after its release would leave the GitHub release pointing at a commit PyPI's files
   weren't built from. GitHub's immutable releases setting may close that; it hasn't been looked at

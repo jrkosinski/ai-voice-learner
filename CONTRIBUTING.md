@@ -17,9 +17,9 @@ pre-commit downloads for it, which takes a minute, once.
   `docs/decisions/`, numbered after the last one
 - Anything a change leaves open, or found and didn't settle, goes in `UNKNOWNS.md` under the date
 
-GitHub enforces the first two: main takes a change only through a pull request, and only once CI's
-checks have passed on a branch that's up to date with main. The rules are in `.github/rulesets/`,
-and `docs/decisions/0025` says why.
+GitHub enforces the pull request and CI: main takes a change only through a pull request, and only
+once CI's checks have passed on a branch that's up to date with main. Review holds the single
+commit. The rules are in `.github/rulesets/`, and `docs/decisions/0025` says why.
 
 ## What the Checks Enforce
 

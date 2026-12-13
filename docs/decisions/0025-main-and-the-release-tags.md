@@ -42,8 +42,13 @@ tag rule covers every tag pattern the release workflow runs on.
 - A pull request behind main can't merge until it's brought up to date, with `gh pr update-branch`
   or a rebase, and CI has run again. Dependabot's pull requests each need it after the one before
   merges
-- A job renamed, or a Python version added to the CI matrix, changes the checks GitHub expects. The
-  test fails until the ruleset matches, and the change applies the ruleset to GitHub again
+- A change to the CI jobs changes the checks GitHub expects, and the test fails until the ruleset
+  matches. A job or a Python version added is required once the ruleset is applied again, after the
+  merge. A job renamed, or a version taken out, leaves a required check that nothing reports: the
+  new ruleset is applied before that pull request can merge, and other open pull requests take main
+  in to report the new names
+- A pull request rule GitHub adds later takes its default until the file names it; the file names
+  every one GitHub reported when the rules were applied
 - Review reads the files; GitHub enforces what was last applied (`UNKNOWNS.md`)
 - A release tag on the wrong commit that hasn't published is still deleted and pushed again by the
   owner, as decision 0003 has it
@@ -62,11 +67,13 @@ gh api -X PUT "$repo/environments/pypi" \
 gh api -X POST "$repo/environments/pypi/deployment-branch-policies" -f name='v*' -f type=tag
 ```
 
-After a change to a file, replace the ruleset by its id:
+After a change to a file, replace the ruleset by its id; posting the file again makes a second one:
 
 ```sh
+repo=repos/jrkosinski/ai-voice-learner
 gh api "$repo/rulesets" --jq '.[] | "\(.id) \(.name)"'
-gh api -X PUT "$repo/rulesets/<id>" --input .github/rulesets/main.json
+gh api -X PUT "$repo/rulesets/<main's id>" --input .github/rulesets/main.json
+gh api -X PUT "$repo/rulesets/<release tags' id>" --input .github/rulesets/release-tags.json
 ```
 
 `gh api "$repo/rules/branches/main"` lists the rules GitHub applies to main.
