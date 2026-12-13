@@ -443,6 +443,22 @@ def test_an_edit_that_breaks_a_rule_with_a_reason_asks_nothing() -> None:
     assert (learned.questions, store.questions.items, held(store)) == ((), [], [])
 
 
+def test_with_the_question_switched_off_an_edit_that_breaks_a_rule_is_learned_at_once() -> None:
+    store = settled(ask_broken_rules=False)
+    learned = learn_from_texts("We ship it.\n", "We genuinely ship it.\n", store=store, now=WHEN)
+    assert (learned.questions, store.questions.items, held(store)) == ((), [], [])
+    assert evidence(store) == Evidence(against=1)
+
+
+def test_switching_the_question_off_leaves_the_edits_asked_about_waiting() -> None:
+    store = settled()
+    learn_from_texts("We ship it.\n", "We genuinely ship it.\n", store=store, now=WHEN)
+    store.voice = replace(store.voice, settings=Settings(name="mine", ask_broken_rules=False))
+    recount(store, now=LATER)
+    assert held(store) == store.pairs.items
+    assert evidence(store) == Evidence()
+
+
 @pytest.mark.parametrize("reason", [None, Reason(text="the board likes it")])
 def test_questions_that_cant_be_kept_record_nothing(reason: Reason | None) -> None:
     class Broken(MemoryLog[Question | Answer]):
@@ -787,6 +803,16 @@ def test_the_persons_samples_are_counted_as_their_own_writing() -> None:
     assert evidence(store) == Evidence(own=1)
 
 
+def test_with_the_bans_uncounted_their_evidence_reads_nothing_until_switched_back_on() -> None:
+    store = settled(count_bans=False)
+    learned = learn_from_texts("It is genuinely done.\n", "It is done.\n", store=store, now=WHEN)
+    assert learned.uncounted is None
+    assert evidence(store) == Evidence()
+    store.voice = replace(store.voice, settings=Settings(name="mine"))
+    recount(store, now=LATER)
+    assert evidence(store) == Evidence(supporting=1)
+
+
 def test_evidence_that_cant_be_saved_leaves_the_learn_done_and_says_why() -> None:
     store = FakeVoiceStore(
         voice=voice_with(BANNED), fail_save=PermissionError(13, "Permission denied", "w")
@@ -1004,6 +1030,27 @@ def test_a_graduate_taken_out_comes_back_after_the_threshold_in_new_learns() -> 
     assert consolidate(store, now=LATER).graduated == ()
     habit(store, 1, start=20)
     assert [graduate.phrase for graduate in consolidate(store, now=LATER).graduated] == ["utilize"]
+
+
+def test_with_the_swaps_uncounted_nothing_is_a_candidate_and_nothing_graduates() -> None:
+    store = settled(replays=0, graduation="automatic", count_swaps=False)
+    habit(store)
+    assert recount(store, now=LATER).candidates == ()
+    done = consolidate(store, now=LATER)
+    assert (done.graduated, done.candidates) == ((), ())
+    assert [section.title for section in store.voice.rules.sections] == ["Banned Words"]
+    assert store.graduations.items == []
+    store.voice = replace(store.voice, settings=Settings(name="mine", replays=0))
+    assert [graduate.phrase for graduate in consolidate(store, now=LATER).graduated] == ["utilize"]
+
+
+def test_with_the_swaps_uncounted_a_graduate_taken_out_is_still_recorded() -> None:
+    store = settled(replays=0)
+    habit(store)
+    consolidate(store, now=LATER)
+    off = Settings(name="mine", replays=0, count_swaps=False)
+    store.voice = replace(store.voice, settings=off, rules=parse_rules(BANNED))
+    assert recount(store, now=LATER).removed[0].phrase == "utilize"
 
 
 def test_rules_that_cant_be_saved_record_no_graduation() -> None:

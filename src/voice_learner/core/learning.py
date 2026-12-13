@@ -15,7 +15,8 @@ A reason, when the person gives one, goes with every pair of the learn, and is r
 the reason states is added to the voice's rules; one the voice has already is named. An unclear
 reason files a question, and its pairs wait for the answer; pairs with an open question already
 aren't asked about again. The model's reading goes in each pair's context. Without a reason, an
-edit whose after breaks a rule its before kept files a question too.
+edit whose after breaks a rule its before kept files a question too, unless the voice's
+`ask_broken_rules` is off.
 
 The rules are saved first, the questions next, and the pairs last: pairs are never in the record
 without the questions they wait on. A reason that can't be read, or a rule or a question that
@@ -655,7 +656,7 @@ def _record(
     questions: list[Question] = []
     if read is not None and read.question is not None:
         questions.append(_unclear(store, read.question, pairs, now, usage))
-    if reason is None and voice is not None:
+    if reason is None and voice is not None and voice.settings.ask_broken_rules:
         questions += _broken(voice, pairs, now)
     _save_rules(store, read)
     if questions:

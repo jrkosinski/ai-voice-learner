@@ -68,6 +68,23 @@ def test_a_run_builds_the_voice_scores_the_held_out_pairs_and_writes_it_all_down
     assert "1 held-out pair, 1 scored every way, 0 failed" in said
 
 
+def test_the_voice_built_keeps_the_rules_folders_switches(tmp_path: Path) -> None:
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    (rules / "WritingStyle.md").write_text((RULES / "WritingStyle.md").read_text())
+    (rules / "voice.toml").write_text(
+        "[writing]\ncut_pass = false\n\n[learning]\nread_reasons = false\n"
+        "ask_broken_rules = false\ncount_bans = false\ncount_swaps = false\n"
+    )
+    out = tmp_path / "out"
+    folder = make_set(tmp_path / "set")
+    assert main(["--rules", str(rules), "--set", str(folder), "--out", str(out)]) == 0
+    settings = VoiceFolder(out / "voice").load().settings
+    switches = (settings.cut_pass, settings.read_reasons, settings.ask_broken_rules)
+    assert switches == (False, False, False)
+    assert (settings.count_bans, settings.count_swaps) == (False, False)
+
+
 def test_the_summary_can_go_to_another_file_too(tmp_path: Path) -> None:
     folder = make_set(tmp_path / "set")
     summary = tmp_path / "all.md"

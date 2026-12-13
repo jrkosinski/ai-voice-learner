@@ -24,7 +24,8 @@ A phrase taken out in more learns than it was put back in, by the threshold or m
 candidate: a phrase the voice could ban, with what the person wrote in its place as the
 alternatives, highest net first. A phrase a rule bans already, as the person wrote it, is a
 candidate only for an alternative its rules lack that was written in that many learns itself.
-Nothing is written: consolidation graduates candidates.
+Nothing is written: consolidation graduates candidates. With the voice's `count_swaps` off, no
+phrase is one.
 """
 
 from __future__ import annotations
@@ -119,7 +120,12 @@ def runs(before: str, after: str, *, words: bool = False) -> list[Run]:
 
 
 def candidates(voice: Voice, pairs: Iterable[Pair], *, threshold: int) -> list[Candidate]:
-    """The phrases taken out often enough to ban, highest net first, from the pairs."""
+    """The phrases taken out often enough to ban, highest net first, from the pairs.
+
+    None, with the voice's `count_swaps` off.
+    """
+    if not voice.settings.count_swaps:
+        return []
     tally = _tally(pairs)
     found: list[Candidate] = []
     for phrase in (phrase for phrase, count in tally.taken.items() if count >= threshold):

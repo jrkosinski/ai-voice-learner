@@ -27,6 +27,7 @@ import shutil
 import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -88,19 +89,10 @@ def main(argv: list[str], *, voice_model: Callable[[Settings], Model] | None = N
         rules = VoiceFolder(args.rules).load()
         train = JsonlPairLog(folder / TRAIN).read()
         test = JsonlPairLog(folder / TEST).read()
-        # The build consolidates once, with the model, when every pair is in: a voice set to
-        # graduate after each learn would do it with no model and so without the gate.
-        settings = Settings(
-            name=NAME,
-            graduate_after=rules.settings.graduate_after,
-            model=rules.settings.model,
-            effort=rules.settings.effort,
-            cut_pass=rules.settings.cut_pass,
-            read_reasons=rules.settings.read_reasons,
-            graduation="manual",
-            replays=rules.settings.replays,
-            judgments=0,
-        )
+        # The rules folder's settings, every switch with them. The build consolidates once, with
+        # the model, when every pair is in: a voice set to graduate after each learn would do it
+        # with no model and so without the gate.
+        settings = replace(rules.settings, name=NAME, graduation="manual", judgments=0)
         model = voice_model(settings)
         store = _voice(args.rules, out / "voice", settings)
     except (VoiceFormatError, ValueError, OSError, ModelError) as error:

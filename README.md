@@ -121,7 +121,7 @@ A voice is a folder of files a person can read and edit:
 - `judgments.jsonl`: the model's verdicts on the record's texts, for the rules code can't check
 - `samples/`: the person's own writing, Markdown (`.md`, `.markdown`) or text (`.txt`) files, if
   they supply any
-- `voice.toml`: settings
+- `voice.toml`: settings, a switch for each mechanism among them
 
 Every file is optional. The Markdown files are the source of truth, and the system writes into them
 in two places only. One is a fenced `voice` block under a section, holding TOML with its data about
@@ -277,7 +277,9 @@ the learner. The words in a reason are the model's to read, one call per learn, 
 An edit with no reason whose after breaks a rule its before kept asks too: was it this once, or is
 the rule wrong? `answer_question` takes the answer as a reason, read the same way with its question;
 an answer that says the rule is wrong counts against it. `learnable` gives the pairs the learner
-learns from: all but the one-offs and those waiting on an answer.
+learns from: all but the one-offs and those waiting on an answer. `ask_broken_rules = false` under
+`[learning]` in `voice.toml` switches that question off, and the edit is learned from at once;
+edits waiting on a question asked before still wait for its answer.
 
 A learn saves a stated rule first, the questions next and the pairs last. A reason that can't be
 read, or a rule or a question that can't be saved, records nothing, and the learn can be tried
@@ -311,7 +313,9 @@ each report says how many, and 0 switches the judging off, the asking and the co
 The counts are taken again from the whole record after every learn, every answer and every
 consolidation, judging first when there's a model, and saved when they change; `recount` does it on
 its own. Samples that can't be read are left out, and the edits counted without them.
-`docs/decisions/0018` and `docs/decisions/0022` say why.
+`count_bans = false` under `[learning]` stops code counting: the rules code alone checks read
+nothing until it's on again, and the model's verdicts still count. `docs/decisions/0018` and
+`docs/decisions/0022` say why.
 
 ## Word Swaps and Cuts
 
@@ -327,7 +331,9 @@ A phrase taken out in more learns than it was put back in, by the voice's `gradu
 is a candidate: a phrase the voice could ban, with what the person wrote in its place as the
 alternatives. One a rule bans already is a candidate only for an alternative its rules lack that
 reached the threshold itself. A learn, an answer and `recount` report the candidates and graduate
-none of them: graduating them is consolidation's job. `docs/decisions/0019` says why.
+none of them: graduating them is consolidation's job. `count_swaps = false` under `[learning]`
+stops the counting: no phrase is a candidate, and nothing graduates. `docs/decisions/0019` says
+why.
 
 ## Graduation
 

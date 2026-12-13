@@ -29,12 +29,15 @@ class Settings:
 
     `cut_pass` switches the second pass after every draft or rewrite, the one that only cuts.
     `read_reasons` switches the model's reading of the words in a reason; with it off, words are
-    kept with the pairs and tags alone are acted on. `graduation` says when candidates graduate into
-    the rules: `manual`, when asked, or `automatic`, after every learn. `replays` is how many past
-    edits the replay gate rewrites for each candidate; 0 switches the gate off. `judgments` is how
-    many edits and paragraphs a recount asks the model to judge against the rules code can't check;
-    0 switches the judging off. Every mechanism has a switch, for the ablation that measures what
-    each one adds.
+    kept with the pairs and tags alone are acted on. `ask_broken_rules` switches the question an
+    edit with no reason files when it breaks a rule; with it off, the edit is learned from at once.
+    `count_bans` switches code's counts of the evidence for what the rules ban. `count_swaps`
+    switches the counts of the words swapped and cut; with it off, no phrase is a candidate.
+    `graduation` says when candidates graduate into the rules: `manual`, when asked, or `automatic`,
+    after every learn. `replays` is how many past edits the replay gate rewrites for each candidate;
+    0 switches the gate off. `judgments` is how many edits and paragraphs a recount asks the model
+    to judge against the rules code can't check; 0 switches the judging off. Every mechanism has a
+    switch, for the ablation that measures what each one adds.
     """
 
     name: str
@@ -43,6 +46,9 @@ class Settings:
     effort: str | None = None
     cut_pass: bool = True
     read_reasons: bool = True
+    ask_broken_rules: bool = True
+    count_bans: bool = True
+    count_swaps: bool = True
     graduation: str = "manual"
     replays: int = REPLAYS
     judgments: int = JUDGMENTS
@@ -83,7 +89,16 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
     learning = _table(
         table,
         "learning",
-        {"graduate_after", "read_reasons", "graduation", "replays", "judgments"},
+        {
+            "graduate_after",
+            "read_reasons",
+            "ask_broken_rules",
+            "count_bans",
+            "count_swaps",
+            "graduation",
+            "replays",
+            "judgments",
+        },
     )
     graduate_after = learning.get("graduate_after", GRADUATE_AFTER)
     if type(graduate_after) is not int or graduate_after < 1:
@@ -94,6 +109,9 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
     writing = _table(table, "writing", {"cut_pass"})
     cut_pass = _switch(writing, "cut_pass")
     read_reasons = _switch(learning, "read_reasons")
+    ask_broken_rules = _switch(learning, "ask_broken_rules")
+    count_bans = _switch(learning, "count_bans")
+    count_swaps = _switch(learning, "count_swaps")
     graduation = learning.get("graduation", "manual")
     if graduation not in GRADUATIONS:
         raise VoiceFormatError("graduation must be manual or automatic")
@@ -110,6 +128,9 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
         effort=effort,
         cut_pass=cut_pass,
         read_reasons=read_reasons,
+        ask_broken_rules=ask_broken_rules,
+        count_bans=count_bans,
+        count_swaps=count_swaps,
         graduation=graduation,
         replays=replays,
         judgments=judgments,

@@ -21,6 +21,9 @@ and a paragraph of own writing once it is; the rest wait, and the counts grow as
 
 The counts come from the whole record every time, never added to one learn at a time: a rule edited,
 a pair let in by an answer, a sample added and a verdict given are all counted the same way.
+
+With the voice's `count_bans` off, code finds nothing, and only the model's verdicts count: the
+rules code alone checks read nothing until it's on again.
 """
 
 from __future__ import annotations
@@ -135,9 +138,12 @@ def key(text: str) -> str:
 
 
 def _found(voice: Voice, text: str) -> Counter[tuple[str, int]]:
-    """What `check` finds in the text, by rule and by the banned entry that found it."""
+    """What `check` finds in the text, by rule and by the banned entry that found it.
+
+    Nothing, with the voice's `count_bans` off.
+    """
     return (
         Counter((finding.rule, finding.entry) for finding in check(voice, text))
-        if text
+        if text and voice.settings.count_bans
         else Counter()
     )

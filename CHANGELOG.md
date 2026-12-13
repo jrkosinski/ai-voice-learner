@@ -45,13 +45,15 @@ its GitHub release notes.
   recorded and kept from the learner. Switched per voice with `read_reasons` in `voice.toml`
 - Questions: an unclear reason, or an edit with no reason that breaks a rule, files a question in
   `questions.jsonl`, and its pairs wait for the answer; `answer_question` takes it, and `learnable`
-  gives the pairs the learner learns from
+  gives the pairs the learner learns from. The broken rule's question switched per voice with
+  `ask_broken_rules` in `voice.toml`
 - Evidence: each rule code can check counts the edits for it and against it, and the paragraphs of
   the person's own writing that break it, from their additions and a `samples/` folder. Counted
-  again after every learn and answer, or with `recount`
+  again after every learn and answer, or with `recount`. Code's counts switched per voice with
+  `count_bans` in `voice.toml`
 - Word swaps and cuts: counted across the record by code, once a learn, facts left out. A phrase
   taken out often enough is reported as a candidate to ban, with the person's replacements as its
-  alternatives
+  alternatives. Switched per voice with `count_swaps` in `voice.toml`
 - Graduation: `consolidate` checks each candidate with the replay gate and writes the ones it lets
   through into the rules, recording every graduation, veto and removal in `graduations.jsonl`. Manual
   or automatic after every learn, and the gate's size, set in `voice.toml`
