@@ -1,13 +1,26 @@
 """Word swaps and cuts: the words a person takes out of drafts, counted across the record."""
 
+import random
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from itertools import count
 
 import pytest
+from hypothesis import assume, given, settings
+from hypothesis import strategies as st
 
 from fakes import voice_of
 from voice_learner.core.pairs import Channel, Pair, Reason
-from voice_learner.core.swaps import Candidate, Run, candidates, runs
+from voice_learner.core.swaps import (
+    COMMON,
+    LONGEST,
+    Candidate,
+    Run,
+    bare_words,
+    candidates,
+    runs,
+    taken_out,
+)
 
 WHEN = datetime(2026, 12, 9, 9, 30, tzinfo=UTC)
 LATER = datetime(2026, 12, 10, 9, 30, tzinfo=UTC)
@@ -28,6 +41,11 @@ LEARNS = count()
 def pair(before: str, after: str) -> Pair:
     """An edit recorded in a learn of its own."""
     return Pair(before, after, Channel.FILE_EDIT, WHEN + timedelta(minutes=next(LEARNS)))
+
+
+def pair_at(before: str, after: str, learn: int) -> Pair:
+    """An edit in the learn numbered `learn`, a day apart."""
+    return Pair(before, after, Channel.FILE_EDIT, WHEN + timedelta(days=learn))
 
 
 def found(*pairs: Pair, rules: str = "", threshold: int = 3) -> list[Candidate]:
@@ -130,6 +148,24 @@ def test_punctuation_doesnt_make_another_word() -> None:
         pair("It works.", "It works!"),
     ]
     assert found(*edits)[0].swapped_for == (("use", 3),)
+
+
+def test_an_edit_in_two_learns_counts_in_the_earliest_whatever_the_order() -> None:
+    first = Pair("We utilize it.", "We use it.", Channel.FILE_EDIT, WHEN)
+    edit = Pair("Use the utilize part.", "Use the part.", Channel.FILE_EDIT, WHEN)
+    again = Pair(edit.before, edit.after, Channel.FILE_EDIT, LATER)
+    assert taken_out([again, first, edit])["utilize"] == 1
+    assert taken_out([first, edit, again])["utilize"] == 1
+
+
+def test_a_phrase_is_kept_as_written_in_its_learns_first_edit() -> None:
+    edits = []
+    for learn, tag in enumerate(("alpha", "beta", "gamma")):
+        edits += [
+            pair_at(f"Zed is really very good {tag}.", f"Zed is good {tag}.", learn),
+            pair_at(f"Also really, very nice {tag}.", f"Also nice {tag}.", learn),
+        ]
+    assert [candidate.written for candidate in found(*edits)] == ["really very"]
 
 
 def test_one_edit_recorded_twice_counts_once() -> None:
@@ -272,3 +308,222 @@ def test_candidates_come_highest_net_first() -> None:
         "utilize",
         "really",
     ]
+
+
+# Properties: what holds for any record.
+
+# Words a draft might hold: plain ones, common ones, a name, a number, code, punctuation, a dash.
+vocabulary = [
+    "utilize",
+    "use",
+    "leverage",
+    "employ",
+    "genuinely",
+    "really",
+    "ship",
+    "deliver",
+    "plan",
+    "the",
+    "of",
+    "it",
+    "so",
+    "we",
+    "Sam",
+    "3",
+    "`x`",
+    "-",
+    "plan.",
+    "Plan",
+    "We",
+    "really,",
+]
+written = st.lists(st.sampled_from(vocabulary), min_size=1, max_size=12).map(" ".join)
+edits = st.tuples(written, written).filter(lambda texts: texts[0] != texts[1])
+plain = st.sampled_from(["utilize", "leverage", "employ", "genuinely", "deliver", "roadmap"])
+learns = st.integers(0, 5)
+# Words that tell one learn's edit from another's: the same edit in two learns is one edit.
+TAGS = ("alpha", "beta", "gamma", "delta", "epsilon", "zeta")
+
+
+# The first learns share a time, each told from the first by its channel, context or reason.
+SHARED: tuple[tuple[Channel, dict[str, str], Reason | None], ...] = (
+    (Channel.FILE_EDIT, {}, None),
+    (Channel.BEFORE_AFTER, {}, None),
+    (Channel.FILE_EDIT, {"document": "b.md"}, None),
+    (Channel.FILE_EDIT, {}, Reason(tags=frozenset({"tone"}))),
+)
+
+
+def recorded(before: str, after: str, learn: int) -> Pair:
+    """An edit in the learn numbered `learn`: the first few at one time, the rest a minute apart."""
+    if learn < len(SHARED):
+        channel, context, reason = SHARED[learn]
+        return Pair(before, after, channel, WHEN, context, reason)
+    return Pair(before, after, Channel.FILE_EDIT, WHEN + timedelta(minutes=learn))
+
+
+def learn_of(pair: Pair) -> tuple[object, ...]:
+    """What tells one learn from another."""
+    return (pair.recorded_at, pair.channel, pair.reason, pair.context)
+
+
+def drawn(texts: st.SearchStrategy[str]) -> st.SearchStrategy[list[Pair]]:
+    """Records drawn from a few edits of these texts, each in any learn, some in several."""
+    pairs = st.tuples(texts, texts).filter(lambda pair: pair[0] != pair[1])
+    return st.lists(pairs, min_size=1, max_size=4).flatmap(
+        lambda pool: st.lists(st.tuples(st.sampled_from(pool), learns), max_size=12).map(
+            lambda found: [recorded(before, after, learn) for (before, after), learn in found]
+        )
+    )
+
+
+records = drawn(written)
+# Few words, short texts: the same word taken out by several edits, in several learns.
+crowded = drawn(
+    st.lists(st.sampled_from(["utilize", "use", "really", "the"]), min_size=1, max_size=3).map(
+        " ".join
+    )
+)
+
+
+@given(written)
+def test_a_text_against_itself_has_no_runs(text: str) -> None:
+    assert runs(text, text) == []
+    assert runs(text, text, words=True) == []
+
+
+@given(written, st.data())
+def test_case_and_punctuation_alone_make_no_runs_of_words(text: str, data: st.DataObject) -> None:
+    marks = st.sampled_from(["", ",", ".", "!", '"', "*"])
+    changed = " ".join(
+        data.draw(st.sampled_from([word, word.upper(), word.capitalize()])) + data.draw(marks)
+        for word in text.split()
+    )
+    assert runs(text, changed, words=True) == []
+
+
+@given(edits)
+def test_the_words_outside_the_runs_are_the_same_on_both_sides(texts: tuple[str, str]) -> None:
+    before, after = texts
+    found = runs(before, after)
+    cut = Counter(word for run in found for word in run.before)
+    put = Counter(word for run in found for word in run.after)
+    assert cut <= Counter(before.split())
+    assert put <= Counter(after.split())
+    assert Counter(before.split()) - cut == Counter(after.split()) - put
+
+
+# The order matters only to an edit in two learns beside another taking out the same word: rare
+# enough that the default number of examples often misses it.
+@settings(max_examples=1000)
+@given(crowded, st.randoms(use_true_random=False))
+def test_the_counts_dont_depend_on_the_order_the_learns_are_read_in(
+    pairs: list[Pair], shuffler: random.Random
+) -> None:
+    by_learn: dict[tuple[object, ...], list[Pair]] = {}
+    for pair in pairs:
+        by_learn.setdefault(learn_of(pair), []).append(pair)
+    order = list(by_learn)
+    shuffler.shuffle(order)
+    shuffled = [pair for learn in order for pair in by_learn[learn]]
+    assert taken_out(shuffled) == taken_out(pairs)
+    assert found(*shuffled, threshold=1) == found(*pairs, threshold=1)
+
+
+@pytest.mark.parametrize("other", range(1, len(SHARED)), ids=["channel", "context", "reason"])
+def test_learns_at_one_time_are_ordered_by_the_rest_of_the_learn(other: int) -> None:
+    first = recorded("We utilize it.", "We use it.", 0)
+    edit = recorded("Use the utilize part.", "Use the part.", 0)
+    again = recorded(edit.before, edit.after, other)
+    assert taken_out([again, first, edit]) == taken_out([first, edit, again])
+
+
+@given(st.one_of(records, crowded))
+def test_an_edit_recorded_again_changes_no_count(pairs: list[Pair]) -> None:
+    later = [recorded(pair.before, pair.after, 9) for pair in pairs]
+    assert taken_out(pairs + pairs) == taken_out(pairs)
+    assert taken_out(pairs + later) == taken_out(pairs)
+    assert found(*pairs, *pairs, threshold=1) == found(*pairs, threshold=1)
+    assert found(*later, *pairs, threshold=1) == found(*pairs, threshold=1)
+
+
+@given(records)
+def test_a_phrase_counted_is_short_and_not_common_words_alone(pairs: list[Pair]) -> None:
+    for phrase in taken_out(pairs):
+        words = phrase.split()
+        assert 1 <= len(words) <= LONGEST
+        assert not set(words) <= COMMON
+        assert words == list(bare_words(phrase))
+
+
+@given(records)
+def test_a_phrase_holding_a_number_or_code_is_never_counted(pairs: list[Pair]) -> None:
+    for phrase in taken_out(pairs):
+        assert not any(character.isdigit() or character == "`" for character in phrase)
+
+
+@given(records)
+def test_no_phrase_is_counted_in_more_learns_than_there_are(pairs: list[Pair]) -> None:
+    learned = {learn_of(pair) for pair in pairs if pair.before and pair.after}
+    assert all(n <= len(learned) for n in taken_out(pairs).values())
+
+
+@given(records, st.integers(1, 4))
+def test_every_candidate_clears_the_threshold_and_a_higher_one_keeps_fewer(
+    pairs: list[Pair], threshold: int
+) -> None:
+    low, high = found(*pairs, threshold=threshold), found(*pairs, threshold=threshold + 1)
+    assert all(candidate.net >= threshold for candidate in low)
+    assert {c.phrase for c in high} <= {c.phrase for c in low}
+
+
+@given(plain, plain, st.integers(1, 6), st.data())
+def test_a_word_swapped_many_times_in_one_learn_counts_once(
+    old: str, new: str, edits_in_it: int, data: st.DataObject
+) -> None:
+    assume(old != new)
+    rest = data.draw(st.lists(written, min_size=edits_in_it, max_size=edits_in_it, unique=True))
+    pairs = [recorded(f"{text} we {old} it", f"{text} we {new} it", 0) for text in rest]
+    assert taken_out(pairs)[old] == 1
+
+
+@given(plain, plain, st.integers(1, 6))
+def test_a_word_swapped_in_separate_learns_counts_once_in_each(
+    old: str, new: str, learned: int
+) -> None:
+    assume(old != new)
+    pairs = [
+        recorded(f"we {old} it {TAGS[learn]}", f"we {new} it {TAGS[learn]}", learn)
+        for learn in range(learned)
+    ]
+    assert taken_out(pairs)[old] == learned
+    assert [c.phrase for c in found(*pairs, threshold=learned)] == [old]
+
+
+@given(plain, plain, st.integers(1, 6))
+def test_two_words_swapped_at_a_sentences_start_are_read_as_names(
+    old: str, new: str, learned: int
+) -> None:
+    assume(old != new)
+    pairs = [
+        recorded(
+            f"{old.capitalize()} the {TAGS[learn]}.",
+            f"{new.capitalize()} the {TAGS[learn]}.",
+            learn,
+        )
+        for learn in range(learned)
+    ]
+    assert taken_out(pairs) == Counter()
+
+
+@given(plain, st.integers(1, 6))
+def test_a_word_written_in_as_many_learns_as_it_was_taken_out_is_no_candidate(
+    old: str, learned: int
+) -> None:
+    taken = [
+        recorded(f"we {old} {TAGS[learn]}", f"we do {TAGS[learn]}", learn)
+        for learn in range(learned)
+    ]
+    kept = [recorded("", f"they {old} {TAGS[learn]}", learned + learn) for learn in range(learned)]
+    assert taken_out(taken)[old] == learned
+    assert found(*taken, *kept, threshold=1) == []

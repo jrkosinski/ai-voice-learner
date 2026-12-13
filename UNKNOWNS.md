@@ -4,6 +4,14 @@ What's open, newest first, dated.
 
 ## 2026-12-13
 
+- **The properties test what their generators make.** The hunk properties join pieces of Markdown
+  at random, and the swap properties draw from a short list of words. A construct neither makes (a
+  nested list, a word with an apostrophe, a sentence in another language) is tested only by the
+  examples
+- **Several properties pin behavior the earlier entries call open.** A word renamed in separate
+  learns counts once in each, two capitalized words swapped at a sentence's start are read as names,
+  and common words alone are never counted. Changing any of them now means changing a property
+  with it
 - **The rulesets in the repo and the ones GitHub enforces can drift apart.** Review reads
   `.github/rulesets/` and the tests check it against the workflows; GitHub enforces what was last
   applied by hand. Comparing the two needs a check that can reach GitHub, which the tests can't

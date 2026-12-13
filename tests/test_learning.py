@@ -137,6 +137,11 @@ def test_two_texts_give_before_and_after_pairs_with_their_context() -> None:
     assert learn_from_texts("Same.\n", "Same.\n", store=store, now=WHEN).pairs == ()
 
 
+def test_an_empty_list_item_taken_out_learns_nothing() -> None:
+    store = FakeVoiceStore()
+    assert learn_from_texts("Intro.\n\n1. \n", "Intro.\n", store=store, now=WHEN).pairs == ()
+
+
 def test_a_draft_edited_on_disk_is_learned_into_the_voices_pair_file(tmp_path: Path) -> None:
     voice = Voice(Settings(name="mine", cut_pass=False), parse_rules(""), parse_essence(""), "")
     workspace = FolderWorkspace(tmp_path / "work")
