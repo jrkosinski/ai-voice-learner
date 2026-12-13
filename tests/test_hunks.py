@@ -1,6 +1,11 @@
 """Splitting a change from one text to the next into hunks: the paragraphs that changed."""
 
+import random
+from collections import Counter
+
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from voice_learner.core import hunks as hunks_module
 from voice_learner.core.hunks import Hunk, hunks, paragraphs
@@ -131,6 +136,11 @@ def test_words_alike_in_another_order_arent_one_paragraph() -> None:
     assert hunks("a b c d\n", "d c b a\n") == [Hunk("a b c d", ""), Hunk("", "d c b a")]
 
 
+def test_an_empty_list_item_is_no_paragraph() -> None:
+    assert paragraphs("Intro.\n\n1. \n+ \n2) \nAfter.\n") == ["Intro.", "After."]
+    assert hunks("Intro.\n\n1. \n", "Intro.\n") == []
+
+
 def test_front_matter_never_closed_is_read_as_text() -> None:
     assert paragraphs("---\ntitle: notes\n") == ["title: notes"]
 
@@ -152,3 +162,114 @@ def test_a_paragraph_moved_further_than_the_window_and_edited_is_cut_and_added(
     found = hunks(before, after)
     assert Hunk("The team will genuinely ship it.", "") in found
     assert Hunk("", "The team ships it.") in found
+
+
+# Properties: what holds for any text.
+
+# Words with no Markdown in them, few enough that paragraphs share some.
+prose_words = st.sampled_from(["the", "team", "ships", "weekly", "plan", "draft", "owner", "edits"])
+prose = st.lists(prose_words, min_size=1, max_size=8).map(" ".join)
+documents = st.lists(prose, min_size=1, max_size=8, unique=True)
+
+# Pieces of Markdown, joined at random: headings, items, quotes, code, tables and comments.
+fragments = [
+    "Words",
+    " here",
+    "\n",
+    "\n\n",
+    "# ",
+    "## ",
+    "- ",
+    "* ",
+    "+ ",
+    "1. ",
+    "2) ",
+    "> ",
+    "    ",
+    "```",
+    "~~~",
+    "| a | b |",
+    "|---|---|",
+    "<!-- ",
+    " -->",
+    "---",
+    "===",
+    "title: x",
+    ".",
+    "Other",
+]
+markdownish = st.lists(st.sampled_from(fragments), max_size=30).map("".join)
+
+
+@given(markdownish)
+def test_a_text_against_itself_has_no_hunks(text: str) -> None:
+    assert hunks(text, text) == []
+
+
+@given(markdownish)
+def test_no_paragraph_is_empty_or_padded(text: str) -> None:
+    for paragraph in paragraphs(text):
+        assert paragraph
+        assert paragraph == paragraph.strip()
+
+
+@given(markdownish, markdownish)
+def test_every_hunk_changes_something_and_each_side_is_a_paragraph(before: str, after: str) -> None:
+    old, new = paragraphs(before), paragraphs(after)
+    for hunk in hunks(before, after):
+        assert hunk.before != hunk.after
+        assert hunk.before in [*old, ""]
+        assert hunk.after in [*new, ""]
+
+
+@given(markdownish, markdownish)
+def test_the_paragraphs_left_out_of_hunks_are_the_same_on_both_sides(
+    before: str, after: str
+) -> None:
+    old, new = Counter(paragraphs(before)), Counter(paragraphs(after))
+    found = hunks(before, after)
+    cut = Counter(hunk.before for hunk in found if hunk.before)
+    added = Counter(hunk.after for hunk in found if hunk.after)
+    assert cut <= old
+    assert added <= new
+    assert old - cut == new - added
+
+
+@given(documents, st.randoms(use_true_random=False))
+def test_paragraphs_put_in_another_order_are_no_hunks(
+    document: list[str], shuffler: random.Random
+) -> None:
+    moved = list(document)
+    shuffler.shuffle(moved)
+    assert hunks("\n\n".join(document), "\n\n".join(moved)) == []
+
+
+@given(documents, st.data())
+def test_paragraphs_wrapped_anew_are_no_hunks(document: list[str], data: st.DataObject) -> None:
+    wrapped = []
+    for paragraph in document:
+        words = paragraph.split()
+        breaks = data.draw(
+            st.lists(st.booleans(), min_size=len(words) - 1, max_size=len(words) - 1)
+        )
+        gaps = ["\n" if broken else " " for broken in breaks]
+        wrapped.append(
+            words[0] + "".join(gap + word for gap, word in zip(gaps, words[1:], strict=True))
+        )
+    assert hunks("\n\n".join(document), "\n\n".join(wrapped)) == []
+
+
+@given(documents, st.data())
+def test_one_paragraph_edited_is_one_hunk(document: list[str], data: st.DataObject) -> None:
+    index = data.draw(st.integers(0, len(document) - 1))
+    edited = f"{document[index]} now"
+    after = [*document[:index], edited, *document[index + 1 :]]
+    assert hunks("\n\n".join(document), "\n\n".join(after)) == [Hunk(document[index], edited)]
+
+
+@given(documents, st.data())
+def test_one_paragraph_recased_is_one_hunk(document: list[str], data: st.DataObject) -> None:
+    index = data.draw(st.integers(0, len(document) - 1))
+    recased = document[index].capitalize() + "."
+    after = [*document[:index], recased, *document[index + 1 :]]
+    assert hunks("\n\n".join(document), "\n\n".join(after)) == [Hunk(document[index], recased)]

@@ -15,8 +15,9 @@ taken out: swapping or cutting those is how a sentence is rebuilt.
 A phrase counts once a learn, however many paragraphs take it out and in however many ways: a word
 renamed across a document is one decision, and a habit shows across learns. A learn is the pairs
 recorded at one time, through one channel, with one context and one reason. One edit, the same
-text before and after, counts once however often the record holds it. A learn puts a phrase back
-when the person wrote it anywhere in it: in a run of words they put in, of any length, or in a
+text before and after, counts once however often the record holds it, in the earliest learn that
+holds it; the counts come out the same whatever order the record is read in. A learn puts a phrase
+back when the person wrote it anywhere in it: in a run of words they put in, of any length, or in a
 paragraph they added.
 
 A phrase taken out in more learns than it was put back in, by the threshold or more, is a
@@ -31,6 +32,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from difflib import SequenceMatcher
 
 from voice_learner.core.checks import check
@@ -162,7 +164,7 @@ def _tally(pairs: Iterable[Pair]) -> _Tally:
     learns: dict[tuple[object, ...], _Learn] = {}
     seen: set[tuple[str, str]] = set()
     written_as: dict[str, str] = {}
-    for pair in pairs:
+    for pair in sorted(pairs, key=_order):
         if not pair.after or (pair.before, pair.after) in seen:
             continue
         seen.add((pair.before, pair.after))
@@ -192,6 +194,14 @@ def _tally(pairs: Iterable[Pair]) -> _Tally:
                 else:
                     cut[old] += 1
     return _Tally(list(learns.values()), taken, swapped, cut, written_as)
+
+
+def _order(pair: Pair) -> tuple[datetime, str, str, str, str, str]:
+    """Where a pair falls in the record read in time order, its learn and texts breaking ties."""
+    reason = pair.reason
+    why = "" if reason is None else repr((reason.text, sorted(reason.tags)))
+    context = repr(sorted(pair.context.items()))
+    return (pair.recorded_at, pair.channel.value, why, context, pair.before, pair.after)
 
 
 @dataclass(slots=True)

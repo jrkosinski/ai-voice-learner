@@ -31,6 +31,12 @@ the clock or a model goes behind a port, with an adapter in `voice_learner.adapt
 
 **Types are strict.** mypy runs in strict mode over `src`, `tests`, `scripts` and `eval`.
 
+**The diffing and the counting hold for any input.** Hypothesis generates texts for the hunks and
+records for the swap counter, and checks what has to hold whatever they are: a text against itself
+changes nothing, a paragraph moved or wrapped anew is no hunk, and the counts don't change with the
+record's order or an edit recorded twice. A case a property finds also gets an example test, which
+runs it every time; a generator finds a rare case only now and then.
+
 **Tests can't open a network connection.** pytest blocks sockets in the test process. A test can
 lift that with `@pytest.mark.enable_socket`, and a subprocess isn't covered, which is why review
 holds the rule below as well.

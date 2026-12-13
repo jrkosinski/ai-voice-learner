@@ -134,6 +134,8 @@ def paragraphs(text: str, *, headings: bool = True, quotes: bool = True) -> list
             close()
             in_list = True
             stripped = line[item.end() :].strip()
+            if not stripped:
+                continue  # an empty item is no paragraph
         elif not current and indent == 0:
             in_list = False
         current.append(stripped)
