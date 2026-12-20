@@ -12,6 +12,7 @@ from voice_learner.core.baselines import Baseline
 from voice_learner.core.documents import (
     ClaimData,
     Document,
+    ReadOnlyError,
     RuleData,
     VoiceFormatError,
     parse_essence,
@@ -214,6 +215,11 @@ class FakeVoiceStore:
     def samples(self) -> list[Sample]:
         """The person's own writing."""
         return list(self.writing)
+
+    def check_rules(self) -> None:
+        """Refuse rules that can't be written, as a read-only file is."""
+        if isinstance(self.fail_save, ReadOnlyError):
+            raise self.fail_save
 
     def save_rules(self, rules: Document[RuleData]) -> Document[RuleData]:
         """Keep the rules, refusing ones read from rules since changed."""

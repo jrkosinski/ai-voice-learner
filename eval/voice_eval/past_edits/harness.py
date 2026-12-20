@@ -44,8 +44,10 @@ class Built:
     `questioned` counts the pairs set aside behind a question the learner asked, about an edit that
     breaks a rule, which count toward nothing until it's answered; nothing answers it here. The
     voice `eval/run_past_edits.py` builds has the question off, and sets none aside.
-    `candidates` counts the patterns still waiting after the consolidation, `problems` says why a
-    candidate was skipped, the gate's model failing among them, and `usage` is the gate's.
+    `candidates` counts the patterns still waiting after the consolidation, the preferences that are
+    ready among them. `problems` says why a candidate was skipped, the gate's model failing among
+    them, and `uncounted` what went wrong while the edits were read and counted. `usage` is the
+    gate's and the reading's.
     """
 
     learned: int
@@ -55,6 +57,7 @@ class Built:
     usage: Usage
     problems: tuple[str, ...] = ()
     questioned: int = 0
+    uncounted: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,20 +127,22 @@ def build(store: VoiceStore, pairs: Iterable[Pair], model: Model | None, *, now:
         learned += done.added
         questioned.update(key for question in done.questions for key in question.pairs)
     usage = Usage()
-    problems: list[str] = []
+    uncounted: list[str | None] = []
     if model is not None and store.load().settings.inferences:
         counted = recount(store, now=now, model=model)
         usage = counted.usage
-        problems += [counted.skipped] if counted.skipped else []
+        uncounted.append(counted.skipped)
     consolidated = consolidate(store, now=now, model=model)
+    uncounted.append(consolidated.uncounted)
     return Built(
         learned,
         tuple(graduate.phrase for graduate in consolidated.graduated),
         tuple(graduate.phrase for graduate in consolidated.vetoed),
-        len(consolidated.candidates),
+        len(consolidated.candidates) + len(consolidated.preferences),
         usage + consolidated.usage,
-        (*problems, *(f"{phrase}: {why}" for phrase, why in consolidated.skipped)),
+        tuple(f"{phrase}: {why}" for phrase, why in consolidated.skipped),
         len(questioned),
+        tuple(dict.fromkeys(problem for problem in uncounted if problem)),
     )
 
 

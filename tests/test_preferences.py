@@ -9,17 +9,26 @@ from fakes import FakeModel, voice_of
 from voice_learner.core.pairs import Channel, Pair
 from voice_learner.core.preferences import (
     EDITS_SHOWN,
+    TRIES,
     Inference,
     Preference,
     PreferenceFormatError,
     Showing,
+    failures,
     infer,
     inference_from_line,
     inference_to_line,
     pending,
     tally,
 )
-from voice_learner.ports.model import Completion, ModelUnavailableError, Usage
+from voice_learner.ports.model import (
+    Completion,
+    ModelCutOffError,
+    ModelError,
+    ModelRefusedError,
+    ModelUnavailableError,
+    Usage,
+)
 
 WHEN = datetime(2026, 12, 20, 9, 30, tzinfo=UTC)
 LEAD = "Lead With the Point"
@@ -147,7 +156,7 @@ def test_a_preference_worded_anew_joins_the_one_on_record() -> None:
     read = infer(voice_of(), [(fresh,)], known, FakeModel([said(again(1))]), at_most=5, now=WHEN)
     (record,) = read.inferences
     assert record == Inference((fresh.id,), (Showing(LEAD, LEAD_RULE, (fresh.id,)),), WHEN)
-    assert (read.done, read.failed) == (1, None)
+    assert read.failed is None
 
 
 def test_one_call_can_name_what_the_call_before_it_stated() -> None:
@@ -213,7 +222,7 @@ def test_no_more_than_at_most_calls_are_made() -> None:
     batches = [(pair(str(day), day=day),) for day in range(3)]
     model = FakeModel([said(), said()])
     read = infer(voice_of(), batches, [], model, at_most=2, now=WHEN)
-    assert (read.done, len(model.calls)) == (2, 2)
+    assert (len(read.inferences), len(model.calls)) == (2, 2)
 
 
 @pytest.mark.parametrize(
@@ -241,15 +250,71 @@ def test_no_more_than_at_most_calls_are_made() -> None:
         said({**new(), "title": "\ud800"}),
     ],
 )
-def test_a_reply_that_cant_be_used_keeps_nothing_and_the_next_learn_is_still_read(
+def test_a_reply_that_cant_be_used_is_kept_as_failed_and_the_next_learn_is_still_read(
     reply: str,
 ) -> None:
     bad, good = pair("a", day=1), pair("b")
     read = infer(voice_of(), [(bad,), (good,)], [], FakeModel([reply, said()]), at_most=5, now=WHEN)
-    assert [record.pairs for record in read.inferences] == [(good.id,)]
-    assert read.done == 1
+    assert [(r.pairs, r.failed) for r in read.inferences] == [((bad.id,), 1), ((good.id,), 0)]
     assert read.failed is not None
-    assert "can't be used" in read.failed
+    assert "read once more" in read.failed
+
+
+@pytest.mark.parametrize("error", [ModelRefusedError, ModelCutOffError])
+def test_edits_the_model_wont_answer_for_dont_stop_the_ones_behind_them(
+    error: type[ModelError],
+) -> None:
+    class Declining:
+        def complete(self, *, system: str, prompt: str) -> Completion:  # noqa: ARG002
+            if "Before bad." in prompt:
+                raise error("declined", usage=Usage(input_tokens=5))
+            return Completion(said(new()), Usage(input_tokens=10), "m")
+
+    bad, good = pair("bad", day=1), pair("good")
+    read = infer(voice_of(), [(bad,), (good,)], [], Declining(), at_most=5, now=WHEN)
+    assert [record.failed for record in read.inferences] == [1, 0]
+    assert read.usage.input_tokens == 15
+    assert "declined" in (read.failed or "")
+
+
+def test_edits_that_failed_are_read_once_more_after_the_rest_and_then_left_alone() -> None:
+    bad, other = pair("bad", day=1), pair("other")
+    once = Inference((bad.id,), (), WHEN, 1)
+    assert pending([once], [bad, other]) == [(other,), (bad,)]
+    read = infer(
+        voice_of(), [(bad,)], [], FakeModel(["x"]), at_most=1, now=WHEN, tries=failures([once])
+    )
+    assert read.inferences[0].failed == TRIES
+    assert "left alone" in (read.failed or "")
+    assert pending([once, *read.inferences], [bad, other]) == [(other,)]
+
+
+def test_edits_read_after_failing_once_count_what_they_show() -> None:
+    one = pair()
+    records = [Inference((one.id,), (), WHEN, 1), shown(one)]
+    assert pending(records, [one]) == []
+    assert tally(records, [one])[0].shown == 1
+
+
+def test_an_entry_that_cant_be_used_is_dropped_and_the_rest_kept() -> None:
+    model = FakeModel([said({**new(title="Other"), "edits": [9]}, new())])
+    read = infer(voice_of(), [(pair(),)], [], model, at_most=5, now=WHEN)
+    assert [s.title for s in read.inferences[0].showings] == [LEAD]
+    assert read.failed is None
+
+
+def test_against_left_null_is_not_against() -> None:
+    model = FakeModel([said({**new(), "against": None})])
+    read = infer(voice_of(), [(pair(),)], [], model, at_most=5, now=WHEN)
+    assert not read.inferences[0].showings[0].against
+
+
+def test_a_preference_the_person_retitled_as_a_rule_isnt_shown_as_on_record() -> None:
+    old, fresh = pair("old"), pair("new", day=1)
+    rules = "## Conclusion First\n\nPut the conclusion in\nthe first sentence.\n"
+    model = FakeModel([said()])
+    infer(voice_of(rules), [(fresh,)], tally([shown(old)], [old]), model, at_most=5, now=WHEN)
+    assert LEAD not in model.calls[0][1]
 
 
 def test_a_model_thats_down_ends_the_round_and_keeps_what_came_before() -> None:
@@ -265,7 +330,7 @@ def test_a_model_thats_down_ends_the_round_and_keeps_what_came_before() -> None:
     model = Failing()
     batches = [(pair(str(day), day=day),) for day in range(3)]
     read = infer(voice_of(), batches, [], model, at_most=5, now=WHEN)
-    assert (read.done, model.calls, read.usage.input_tokens) == (1, 2, 15)
+    assert (len(read.inferences), model.calls, read.usage.input_tokens) == (1, 2, 15)
     assert read.failed is not None
     assert "down" in read.failed
 
@@ -278,6 +343,9 @@ def test_an_inference_comes_back_from_its_line() -> None:
         assert inference_from_line(inference_to_line(record)) == record
     empty = Inference((pair().id,), (), WHEN)
     assert inference_from_line(inference_to_line(empty)) == empty
+    assert "failed" not in json.loads(inference_to_line(empty))
+    failed = Inference((pair().id,), (), WHEN, 2)
+    assert inference_from_line(inference_to_line(failed)) == failed
 
 
 def test_a_records_id_is_what_it_says_and_not_when() -> None:
@@ -300,6 +368,9 @@ def line(**changes: object) -> str:
         line(v=2),
         line(v=True),
         line(extra=1),
+        line(failed=1),
+        line(failed=-1, showings=[]),
+        line(failed=True, showings=[]),
         line(pairs=...),
         line(pairs=[]),
         line(pairs=[1]),

@@ -18,13 +18,14 @@ A preference edits with no reason have shown often enough (`voice_learner.core.p
 graduates as a rule of its own at the end of the rules, prose under its title. Its gate replays the
 edits that show it: each before is rewritten in the voice as it stands, then changed only where it
 breaks the new rule, and the two are held against what the person wrote, as a word's are. What the
-gate compares is again the rule alone.
+gate compares is again the rule alone. The model is asked first whether the new rule can be followed
+along with the voice's own: one that contradicts a rule is vetoed, and the record names the rule.
 
 Every graduation and veto is kept in the voice's record of them, and so is a graduate the person
 has since taken out of the rules, when it's noticed. A word vetoed or taken out is held back until
 it's been taken out in as many more learns as the threshold: the person's removal is a veto that
 more evidence can overturn. A preference is held back the same way, until as many more learns show
-it; one whose rule is gone from the rules, or has another title now, was taken out.
+it. Its rule was taken out when neither its title nor its statement is in the rules any longer.
 """
 
 from __future__ import annotations
@@ -40,7 +41,8 @@ from typing import Any
 from voice_learner.core.checks import Finding, check
 from voice_learner.core.documents import Banned, Document, RuleData
 from voice_learner.core.pairs import ID_LENGTH, Pair
-from voice_learner.core.preferences import Preference
+from voice_learner.core.preferences import Preference, is_ruled
+from voice_learner.core.reasons import bare_title, json_object
 from voice_learner.core.swaps import Candidate, bare_words, holds
 from voice_learner.core.voice import Voice
 from voice_learner.core.writing import is_cut, rewrite_prompt, system_prompt, tagged
@@ -67,6 +69,7 @@ FIELDS = frozenset(
         "at",
         "distances",
         "preference",
+        "conflict",
     }
 )
 
@@ -91,6 +94,17 @@ says. Leave every other word as it is, and a text that keeps the rule already un
 Reply with the text alone: no preamble, no notes on it, no code fence around it."""
 
 
+CONFLICT = """\
+Below is a new rule that could join the voice's rules above. Say whether it contradicts one of \
+them: whether a writer who keeps that rule would have to break the new one, in the same sentence. \
+A new rule that adds to a rule above, narrows it or repeats it doesn't contradict it.
+
+{rule}
+
+Answer with one JSON object, alone: {{"contradicts": ...}}, the title of the rule it contradicts, \
+or null when there's none."""
+
+
 class GraduationFormatError(ValueError):
     """A line that can't be read as a graduation, and why."""
 
@@ -109,7 +123,8 @@ class Graduation:
 
     `rule` is the rule it went into; `taken_out` how many learns had taken it out then; and
     `distances` the gate's mean distances, with the rule and without, when the gate ran. With
-    `preference`, `phrase` is the preference's title, and `taken_out` how many learns had shown it.
+    `preference`, `phrase` is the preference's title, and `taken_out` how many learns had shown it;
+    `conflict` is the title of the rule it was vetoed for contradicting.
     """
 
     outcome: Outcome
@@ -120,6 +135,7 @@ class Graduation:
     at: datetime
     distances: tuple[float, float] | None = None
     preference: bool = False
+    conflict: str | None = None
 
     def __post_init__(self) -> None:
         """Refuse a record that couldn't be read back, and keep the time in UTC."""
@@ -142,13 +158,17 @@ class Graduation:
 
 @dataclass(frozen=True, slots=True)
 class Gated:
-    """What the replay gate found: whether it vetoes, the mean distances, and the edits it used."""
+    """What the replay gate found: whether it vetoes, the mean distances, and the edits it used.
+
+    `conflict` is the rule a preference contradicts, which vetoes it with nothing replayed.
+    """
 
     vetoed: bool
     with_rule: float
     without: float
     edits: int
     usage: Usage = field(default_factory=Usage)
+    conflict: str | None = None
 
     @property
     def distances(self) -> tuple[float, float] | None:
@@ -261,8 +281,8 @@ def with_preference(
     left open.
     """
     title = preference.title
-    if _ruled(voice.rules, title):
-        raise ValueError(f"the voice has a rule titled {title!r} already")
+    if is_ruled(voice.rules, title, preference.rule):
+        raise ValueError(f"the voice has the rule {title!r} already")
     if not voice.rules.takes_sections():
         raise ValueError("WritingStyle.md ends inside a code block left open")
     body = f"{preference.rule}\n\nLearned {now.date().isoformat()}, from edits given no reason."
@@ -279,15 +299,18 @@ def gate_preference(
 ) -> Gated:
     """Rewrite the edits that show the preference, then hold each to it; veto if that hurts.
 
-    `voice` is the voice without the preference. Only edits with text on both sides are replayed,
-    the most recent first. A model that fails raises its error.
+    `voice` is the voice without the preference. One that contradicts a rule of it is vetoed first,
+    with nothing replayed. Only edits with text on both sides are replayed, the most recent first. A
+    model that fails raises its error.
     """
     showing = set(preference.pairs)
     sample = [pair for pair in pairs if pair.id in showing and pair.before and pair.after]
     sample = sorted(sample, key=lambda pair: pair.recorded_at, reverse=True)[:replays]
     system = system_prompt(voice)
     rule = tagged("rule", f"{preference.title}: {preference.rule}")
-    usage = Usage()
+    conflict, usage = _conflict(voice, rule, model)
+    if conflict is not None:
+        return Gated(True, 0.0, 0.0, 0, usage, conflict)
     with_rule: list[int] = []
     without: list[int] = []
     try:
@@ -305,6 +328,25 @@ def gate_preference(
         error.usage = usage + error.usage
         raise
     return _gated(with_rule, without, usage)
+
+
+def _conflict(voice: Voice, rule: str, model: Model) -> tuple[str | None, Usage]:
+    """The title of the voice's rule the new one contradicts, if any, and what asking used.
+
+    An answer that can't be used is a model that failed.
+    """
+    titles = {section.title.casefold(): section.title for section in voice.rules.sections}
+    if not titles:
+        return None, Usage()
+    answer = model.complete(system=system_prompt(voice), prompt=CONFLICT.format(rule=rule))
+    try:
+        said = json_object(answer.text)["contradicts"]
+        if said is None:
+            return None, answer.usage
+        return titles[bare_title(said).casefold()], answer.usage
+    except (ValueError, KeyError, TypeError) as error:
+        message = "its answer on whether the rule contradicts another can't be used"
+        raise ModelError(message, usage=answer.usage) from error
 
 
 def _gated(with_rule: list[int], without: list[int], usage: Usage) -> Gated:
@@ -383,18 +425,22 @@ def review_preferences(
 ) -> tuple[list[Preference], list[Graduation]]:
     """The preferences ready to graduate, and a record of each one's rule the person took out.
 
-    Ready is shown in `threshold` more learns than went against it, with no rule by its title. One
-    vetoed or taken out is held back until `threshold` more learns show it.
+    Ready is shown in `threshold` more learns than went against it, and not among the rules, by its
+    title or its statement. One vetoed or taken out is held back until `threshold` more learns show
+    it.
     """
     latest = {graduate.phrase.casefold(): graduate for graduate in records if graduate.preference}
-    shown = {preference.title.casefold(): preference.shown for preference in preferences}
+    counted = {preference.title.casefold(): preference for preference in preferences}
     removed: list[Graduation] = []
     for name, graduate in latest.items():
-        if graduate.outcome is Outcome.GRADUATED and not _ruled(rules, graduate.phrase):
+        one = counted.get(name)
+        if graduate.outcome is Outcome.GRADUATED and not is_ruled(
+            rules, graduate.phrase, one.rule if one is not None else None
+        ):
             gone = replace(
                 graduate,
                 outcome=Outcome.REMOVED,
-                taken_out=shown.get(name, graduate.taken_out),
+                taken_out=one.shown if one is not None else graduate.taken_out,
                 at=now,
                 distances=None,
             )
@@ -404,7 +450,7 @@ def review_preferences(
         preference
         for preference in preferences
         if preference.net >= threshold
-        and not _ruled(rules, preference.title)
+        and not is_ruled(rules, preference.title, preference.rule)
         and (
             (held := latest.get(preference.title.casefold())) is None
             or preference.shown >= held.taken_out + threshold
@@ -475,6 +521,9 @@ def _graduation(record: dict[str, Any]) -> Graduation:
     preference = record.get("preference", False)
     if type(preference) is not bool:
         raise GraduationFormatError("preference must be true or false")
+    conflict = record.get("conflict")
+    if conflict is not None and not isinstance(conflict, str):
+        raise GraduationFormatError("conflict must be a rule's title")
     return Graduation(
         Outcome(outcome),
         phrase,
@@ -484,6 +533,7 @@ def _graduation(record: dict[str, Any]) -> Graduation:
         when,
         (float(distances[0]), float(distances[1])) if distances is not None else None,
         preference,
+        conflict,
     )
 
 
@@ -500,12 +550,9 @@ def _content(graduate: Graduation) -> dict[str, Any]:
         content["distances"] = list(graduate.distances)
     if graduate.preference:
         content["preference"] = True
+    if graduate.conflict is not None:
+        content["conflict"] = graduate.conflict
     return content
-
-
-def _ruled(rules: Document[RuleData], title: str) -> bool:
-    """Whether a rule has the title, in any case."""
-    return any(section.title.casefold() == title.casefold() for section in rules.sections)
 
 
 def _present(rules: Document[RuleData], graduate: Graduation) -> bool:

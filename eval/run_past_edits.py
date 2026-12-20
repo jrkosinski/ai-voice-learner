@@ -77,7 +77,7 @@ def main(argv: list[str], *, voice_model: Callable[[Settings], Model] | None = N
     )
     parser.add_argument(
         "--inferences",
-        type=int,
+        type=_count,
         default=0,
         metavar="N",
         help="read what the edits show in up to N calls; 0, the default, switches it off",
@@ -178,9 +178,22 @@ def markdown(
     ]
     table = "\n".join(f"| {name} | {value} |" for name, value in rows)
     pairs = f"{summary.pairs} held-out pair{'' if summary.pairs == 1 else 's'}"
-    problems = "".join(f"\n- {problem}" for problem in built.problems)
-    ending = f"\nSkipped by the consolidation:\n{problems}\n" if problems else ""
+    ending = _list("Skipped by the consolidation", built.problems)
+    ending += _list("Went wrong while the edits were read and counted", built.uncounted)
     return f"\n## Past Edits: {pairs}\n\n| | |\n|---|---|\n{table}\n{ending}"
+
+
+def _list(title: str, problems: Sequence[str]) -> str:
+    """The problems under their title, or nothing when there are none."""
+    lines = "".join(f"\n- {problem}" for problem in problems)
+    return f"\n{title}:\n{lines}\n" if lines else ""
+
+
+def _count(text: str) -> int:
+    """A whole number, 0 or more, from the command line."""
+    if not text.isdecimal():
+        raise argparse.ArgumentTypeError(f"{text!r} isn't a whole number, 0 or more")
+    return int(text)
 
 
 def _voice(rules: Path, path: Path, settings: Settings) -> VoiceFolder:

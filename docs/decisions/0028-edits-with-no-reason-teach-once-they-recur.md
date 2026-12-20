@@ -9,9 +9,9 @@ putting preferences straight into the prompt.
 An edit given no reason is read by the model for what it shows about how the person writes
 (`voice_learner.core.preferences`):
 
-- the recount after a learn, an answer or a consolidation makes one call for each learn whose edits
-  haven't been read, the newest first, up to the voice's `inferences` setting; a long learn takes
-  more than one. 0 switches it off, the asking, the counting and the graduating alike
+- the recount after a learn or an answer makes one call for each learn whose edits haven't been
+  read, the newest first, up to the voice's `inferences` setting; a long learn takes more than one.
+  0 switches it off, the asking, the counting and the graduating alike
 - an edit given a reason isn't read, nor one a question was asked about: the answer is its reason.
   One-offs and the person's edits to the rules are kept out, as from the rest of the learner
 - the model is told to leave out facts, changes that only make sense in the one text, single words
@@ -22,16 +22,21 @@ An edit given no reason is read by the model for what it shows about how the per
 - what it said is kept in `preferences.jsonl`, one line a call: the edits read, and the preferences
   with the edits that show them. An edit is read once, whatever it showed
 - a preference counts once a learn, less the learns against it, from the whole record each time
-- one that reaches `graduate_after` graduates when `consolidate` runs, as a section of its own at the
-  end of `WritingStyle.md`, with the date
+- one that reaches `graduate_after` graduates when `consolidate` runs, as a section of its own at
+  the end of `WritingStyle.md`, with the date
 - its gate replays up to `replays` of the edits that showed it. Each before is rewritten in the
   voice, then changed only where it breaks the new rule; the two are held against what the person
   wrote, with the margin a word has. It runs with the cut pass off as well
+- the gate asks first whether the new rule contradicts one the voice has. One that does is vetoed,
+  and the record and the report name the rule: which of the two stands is the person's to say
 - graduations, vetoes and removals go in `graduations.jsonl`, marked as a preference's. One vetoed
-  or taken out is held back until `graduate_after` more learns show it
+  or taken out is held back until `graduate_after` more learns show it. Its rule counts as there
+  while its title or its statement is in the rules
 
-A reply that can't be used keeps nothing, and the round goes on to the next learn. A model that
-fails ends the round. The edits wait either way, and the learn is done.
+Edits the model refuses, is cut off on or answers with nothing usable are recorded as failed, read
+once more after everything else that waits, and then left alone: they'd come back the same way, and
+hold up the rest. A model that can't be reached ends the round, and its edits wait. The learn is
+done either way.
 
 ## Why
 
@@ -49,9 +54,10 @@ fails ends the round. The edits wait either way, and the learn is done.
 ## Consequences
 
 - A learn with no reason costs a model call it didn't before, and a backlog drains a few calls a
-  learn. A learn in automatic graduation recounts twice, and reads up to twice the cap
-- A preference costs up to two calls for each edit replayed, and then its edits are judged against
-  the rule it became (decision 0022)
+  learn. A consolidation counts again and reads nothing: what it read would come too late for it
+- A preference costs a call on the rules it might contradict and up to two for each edit replayed.
+  With `WritingStyle.md` read-only, the gate isn't run. Once it's a rule, its edits are judged
+  against it (decision 0022)
 - The system writes prose rules now. They aren't pinned until the person edits them
 - The evals keep it off, as their earlier numbers were run; `run_past_edits.py --inferences` turns
   it on

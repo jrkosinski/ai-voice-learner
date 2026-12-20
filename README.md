@@ -362,14 +362,15 @@ preferences or none. An edit a question was asked about isn't read; the answer i
 
 The same habit comes back in other words each time, and matching the wording would never count it
 twice. The model sees the preferences on record beside the edits, and names the one an edit shows
-again, or goes against. What it said is kept in `preferences.jsonl`, and an edit is read once. A
-preference counts once a learn, less the learns that go against it. One that reaches the voice's
-`graduate_after` is ready to become a rule, and a learn, an answer and `recount` report it beside
-those just read. The MCP server's `voice` lists them all, with their counts.
+again, or goes against. What it said is kept in `preferences.jsonl`, and an edit is read once. Edits
+it can't answer for, a refusal or a reply with nothing usable, are read once more after the rest and
+then left alone. A preference counts once a learn, less the learns that go against it. One that
+reaches the voice's `graduate_after` is ready to become a rule, and a learn, an answer and `recount`
+report it beside those just read. The MCP server's `voice` lists them all, with their counts.
 
 `inferences` under `[learning]` in `voice.toml` is how many calls one recount makes, the newest
-learns first; the rest wait for the next, and 0 switches it off, the asking, the counting and the
-graduating alike. `docs/decisions/0028` says why.
+learns first; the rest wait for the next learn or answer, and 0 switches it off, the asking, the
+counting and the graduating alike. `docs/decisions/0028` says why.
 
 ## Graduation
 
@@ -388,11 +389,14 @@ when its fixes sit further from the person's text by more than half a word an ed
 With the cut pass off, nothing enforces a ban in drafts, and candidates graduate without the gate.
 
 A preference that's ready graduates as a rule of its own at the end of `WritingStyle.md`, with the
-model's title and statement and the date. Its gate replays the edits that showed it: each before is
-rewritten in the voice, then changed only where it breaks the new rule, and the two are held against
-what the person wrote as a word's are. The gate runs with the cut pass off too, since a drafter
-reads a prose rule. An edit read as a paragraph cut and another added can't be replayed, and a
-preference shown only by those graduates without the gate.
+model's title and statement and the date. Its gate asks first whether it contradicts a rule the
+voice has; one that does is vetoed, and the report names the rule for the person to change or take
+out. Then it replays the edits that showed it: each before is rewritten in the voice, then changed
+only where it breaks the new rule, and the two are held against what the person wrote as a word's
+are. The gate runs with the cut pass off too, since a drafter reads a prose rule. An edit read as a
+paragraph cut and another added can't be replayed, and a preference shown only by those graduates on
+the first question alone. A `WritingStyle.md` that's read-only stops a consolidation before its gate
+asks the model anything.
 
 Every graduation and veto is recorded in `graduations.jsonl`, and so is a graduate the person has
 since taken out of the rules, when a learn, an answer, a recount or a consolidation notices it. A

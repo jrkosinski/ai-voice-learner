@@ -164,7 +164,9 @@ class Asked:
 class Phrase:
     """A phrase the voice could ban, or has: how many learns took it out, and what replaced it.
 
-    With `preference`, it's the title of a preference, and `taken_out` how many learns showed it.
+    With `preference`, it's the title of a preference, and `taken_out` how many learns showed it;
+    `conflict` is the rule of the voice it was vetoed for contradicting, which the person may want
+    to change or take out.
     """
 
     phrase: str
@@ -172,6 +174,7 @@ class Phrase:
     alternatives: tuple[str, ...]
     rule: str | None
     preference: bool = False
+    conflict: str | None = None
 
 
 @dataclass(frozen=True)
@@ -192,9 +195,8 @@ class ConsolidateReport:
     """What a consolidation did: graduated, vetoed, found taken out, skipped, and what's open.
 
     `pinned` names the rules the person edited since the system last saved them, pinned now, and
-    `pinned_claims` the claims of the essence. `inferred` are the preferences the model read in
-    edits given no reason this time, `preferences` those shown often enough to become rules, and
-    `unread` how many edits still wait to be read.
+    `pinned_claims` the claims of the essence. `preferences` are those shown often enough to become
+    rules, and `unread` how many edits given no reason wait for a learn to read them.
     """
 
     graduated: tuple[Phrase, ...]
@@ -207,7 +209,6 @@ class ConsolidateReport:
     judged: int
     waiting: int
     candidates: tuple[Phrase, ...]
-    inferred: tuple[PreferenceView, ...]
     preferences: tuple[PreferenceView, ...]
     unread: int
     usage: Usage
@@ -307,7 +308,8 @@ class VoiceReport:
     `voices` names every voice the server has. `pairs` is how many edits the record holds (layer
     1), `rules` the rules (layer 2) and `essence` the claims (layer 3); `examples` says whether the
     voice has illustrative pairs. `preferences` are those the edits given no reason have shown, with
-    their counts, rules now or not.
+    their counts, rules now or not, and `uncounted` why they aren't listed, when their record can't
+    be read.
     """
 
     name: str
@@ -319,6 +321,7 @@ class VoiceReport:
     pairs: int
     questions: tuple[Asked, ...]
     preferences: tuple[PreferenceView, ...]
+    uncounted: str | None
 
 
 def _places(findings: Iterable[checks.Finding]) -> tuple[Place, ...]:
@@ -334,7 +337,8 @@ def _phrases(candidates: Iterable[Candidate]) -> tuple[Phrase, ...]:
 
 def _graduates(records: Iterable[Graduation]) -> tuple[Phrase, ...]:
     return tuple(
-        Phrase(g.phrase, g.taken_out, g.alternatives, g.rule, g.preference) for g in records
+        Phrase(g.phrase, g.taken_out, g.alternatives, g.rule, g.preference, g.conflict)
+        for g in records
     )
 
 
@@ -369,7 +373,6 @@ def _consolidated(done: learning.Consolidated) -> ConsolidateReport:
         done.judged,
         done.waiting,
         _phrases(done.candidates),
-        _preferences(done.inferred),
         _preferences(done.preferences),
         done.unread,
         done.usage,
@@ -605,6 +608,12 @@ def build(serving: Serving) -> MCPServer:
         entries = kept.questions.read()
         answered = {entry.question for entry in entries if isinstance(entry, Answer)}
         waiting = [e for e in entries if isinstance(e, Question) and e.id not in answered]
+        shown: list[Preference] = []
+        uncounted = None
+        try:
+            shown = learning.preferences_on_record(kept)
+        except learning.LearningError as error:
+            uncounted = str(error)
         return VoiceReport(
             loaded.settings.name if name is None else name,
             tuple(serving.voices),
@@ -617,7 +626,8 @@ def build(serving: Serving) -> MCPServer:
             bool(loaded.examples.strip()),
             len(kept.pairs.read()),
             _asked(waiting),
-            _preferences(learning.preferences_on_record(kept)),
+            _preferences(shown),
+            uncounted,
         )
 
     return server

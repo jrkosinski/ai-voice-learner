@@ -123,6 +123,10 @@ class VoiceFolder:
             for path in found
         ]
 
+    def check_rules(self) -> None:
+        """Refuse a `WritingStyle.md` that's read-only; one that isn't there can be made."""
+        self._check_writable(RULES, (self.path / RULES).resolve())
+
     def save_rules(self, rules: Document[RuleData]) -> Document[RuleData]:
         """Write `WritingStyle.md`, and return the rules as saved for the next change."""
         text = rules.render()
@@ -186,6 +190,10 @@ class VoiceFolder:
         if self._text(name) != source:
             raise VoiceFormatError(f"{name} changed since it was read; load the voice again first")
 
+    def _check_writable(self, name: str, target: Path) -> None:
+        if target.exists() and not os.access(target, os.W_OK):
+            raise ReadOnlyError(f"{name} is read-only; the system leaves it alone")
+
     def _write(self, name: str, source: str, text: str) -> None:
         self._replace(name, source, text)
         self._keep_copy(name, text)
@@ -199,8 +207,7 @@ class VoiceFolder:
             with target.open("xb") as file:
                 file.write(text.encode("utf-8"))
             return
-        if not os.access(target, os.W_OK):
-            raise ReadOnlyError(f"{name} is read-only; the system leaves it alone")
+        self._check_writable(name, target)
         mode = stat.S_IMODE(target.stat().st_mode)
         handle, temporary_name = tempfile.mkstemp(
             dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"

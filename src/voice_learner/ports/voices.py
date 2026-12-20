@@ -50,6 +50,10 @@ class VoiceStore(Protocol):
         """The person's own writing, each sample with its name, in a fixed order."""
         ...
 
+    def check_rules(self) -> None:
+        """Refuse, with a `ReadOnlyError`, rules the system can't write."""
+        ...
+
     def save_rules(self, rules: Document[RuleData]) -> Document[RuleData]:
         """Write the rules back, refusing if the file changed since they were read.
 

@@ -9,7 +9,8 @@ What's open, newest first, dated.
   them; the comparison with a build without hasn't been paid for
 - **A reshaped paragraph can't be replayed.** An edit that keeps less than half the words is read as
   a paragraph cut and another added. The model still sees both and can find the preference in them,
-  but the gate needs a before and an after. A preference shown only that way graduates ungated
+  but the gate needs a before and an after. A preference shown only that way graduates with nothing
+  replayed
 - **The gate's margin was set for words.** A preference changes more of a text than a banned word
   does, and half a word an edit may veto a good rule whose fixes are worded differently from the
   person's. Live, two gates passed with room: 6 words from the person's text against 13, and 8
@@ -22,9 +23,13 @@ What's open, newest first, dated.
 - **Every preference on record goes in each call.** The list grows with the record, and a voice with
   hundreds will pay for them in every call. Embeddings could narrow it to the nearest; a small local
   model would do
-- **A preference on record that a rule comes to state can still graduate.** The model leaves out what
-  the rules say when it reads an edit, but one counted before the person wrote that rule is held
-  back only by its title
+- **A rule that says the same in other words doesn't hold a preference back.** The model leaves out
+  what the rules say when it reads an edit, but a preference counted before the person wrote that
+  rule, or whose own rule the person retitled and reworded, can graduate beside it. Its title and
+  its statement are all that's compared
+- **Whether a rule contradicts another is the model's word.** Live, it named the rule that did and
+  passed rules that added or narrowed, on every try of a few. A voice with many rules hasn't been
+  tried
 - **Live, the model named a rule by its number as if it were a preference.** The voice's rules are
   numbered, and so were the preferences. They're labeled `P1` on now, and it hasn't come back in the
   few runs since

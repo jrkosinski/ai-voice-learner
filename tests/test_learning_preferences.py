@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from fakes import FakeVoiceStore, MemoryLog, verdicts, voice_of
+from voice_learner.core.documents import ReadOnlyError, VoiceFormatError
 from voice_learner.core.graduation import Graduation, Outcome
 from voice_learner.core.learning import (
     LearningError,
@@ -37,6 +38,7 @@ class Reader:
 
     fix: str = "We wait because of the rain in the north."
     against: bool = False
+    contradicts: str | None = None
     calls: list[str] = field(default_factory=list)
 
     @property
@@ -52,6 +54,8 @@ class Reader:
     def _answer(self, prompt: str) -> str:
         if "with these titles:" in prompt:
             return verdicts(prompt)
+        if '"contradicts"' in prompt:
+            return json.dumps({"contradicts": self.contradicts})
         if '"preferences"' not in prompt:
             text = prompt.split("<text>\n", 1)[1].split("\n</text>", 1)[0]
             return self.fix if RULE in prompt else text
@@ -169,8 +173,8 @@ def test_a_record_that_cant_be_read_stops_the_asking_and_leaves_the_rest_counted
     learned = learn(store, 0, model)
     assert (learned.added, model.read) == (1, 0)
     assert "preferences can't be read" in (learned.uncounted or "")
-    with pytest.raises(LearningError, match="can't be read"):
-        consolidate(store, now=WHEN, model=model)
+    done = consolidate(store, now=WHEN, model=model)
+    assert "preferences can't be read" in (done.uncounted or "")
     with pytest.raises(LearningError, match="preferences can't be read"):
         preferences_on_record(store)
 
@@ -190,9 +194,9 @@ def test_what_cant_be_kept_counts_this_once_and_is_said() -> None:
 # Graduating.
 
 
-def ready(**settings: Any) -> FakeVoiceStore:
+def ready(rules: str = "", **settings: Any) -> FakeVoiceStore:
     """A voice three learns have shown the preference to."""
-    store = store_with(**settings)
+    store = store_with(rules, **settings)
     for day in range(3):
         learn(store, day, Reader())
     return store
@@ -279,12 +283,96 @@ def test_with_graduation_automatic_the_third_learn_writes_the_rule() -> None:
     assert learned[-1].usage.output_tokens == 1 + 3 * 2 + 3
 
 
-def test_an_automatic_learns_preferences_join_those_the_consolidation_read() -> None:
+def test_the_cap_holds_for_a_learn_that_consolidates_too() -> None:
     store, model = store_with(graduation="automatic", inferences=1), Reader()
     learn(store, 0)
     learned = learn(store, 1, model)
-    assert [(p.title, p.shown) for p in learned.inferred] == [(LEAD, 2)]
-    assert learned.unread == 0
+    assert [(p.title, p.shown) for p in learned.inferred] == [(LEAD, 1)]
+    assert (model.read, learned.unread) == (1, 1)
+
+
+def test_a_consolidation_reads_no_edits() -> None:
+    store, model = store_with(), Reader()
+    learn(store, 0)
+    done = consolidate(store, now=WHEN, model=model)
+    assert (model.read, done.unread) == (0, 1)
+
+
+def test_a_preference_that_contradicts_a_rule_is_held_back_and_the_rule_named() -> None:
+    rules = "## Context First\n\nGive the reason before the conclusion.\n"
+    store = ready(rules=rules, judgments=0)
+    done = consolidate(store, now=WHEN, model=Reader(contradicts="Context First"))
+    (vetoed,) = done.vetoed
+    assert (vetoed.phrase, vetoed.conflict, done.graduated) == (LEAD, "Context First", ())
+    assert store.voice.rules.source == rules
+    assert done.usage.output_tokens == 1
+    assert consolidate(store, now=WHEN, model=Reader()).graduated == ()
+
+
+def test_read_only_rules_are_refused_before_the_gate_is_paid_for() -> None:
+    store, model = ready(), Reader()
+    store.fail_save = ReadOnlyError("WritingStyle.md is read-only")
+    with pytest.raises(LearningError, match="read-only; no graduation was recorded"):
+        consolidate(store, now=WHEN, model=model)
+    assert model.calls == []
+
+
+def test_a_veto_is_kept_when_the_rules_it_came_with_cant_be_saved() -> None:
+    class Splitting(Reader):
+        def _answer(self, prompt: str) -> str:
+            """Hold a text to the odd rule by breaking it."""
+            if "Be odd." in prompt and '"contradicts"' not in prompt:
+                return "Nothing like it, at any length, at all."
+            return super()._answer(prompt)
+
+    store = ready()
+    odd = [
+        replace(
+            one, showings=(*one.showings, replace(one.showings[0], title="Odd", rule="Be odd."))
+        )
+        for one in store.preferences.items
+    ]
+    store.preferences = MemoryLog(odd)
+    store.fail_save = VoiceFormatError("WritingStyle.md changed since it was read")
+    with pytest.raises(LearningError, match="changed since"):
+        consolidate(store, now=WHEN, model=Splitting())
+    assert [(g.phrase, g.outcome) for g in store.graduations.items] == [("Odd", Outcome.VETOED)]
+
+    class Full(MemoryLog[Graduation]):
+        def append(self, items: Any) -> int:  # noqa: ARG002
+            raise OSError(28, "No space left on device", "graduations.jsonl")
+
+    store.graduations = Full()
+    with pytest.raises(LearningError, match="changed since"):
+        consolidate(store, now=WHEN, model=Splitting())
+
+
+def test_an_automatic_learn_says_whats_unread_and_ready_when_the_second_count_fails() -> None:
+    class Busy(FakeVoiceStore):
+        loads = 0
+
+        def load(self) -> Any:
+            """Fail from the count after the consolidation on."""
+            self.loads += 1
+            if self.loads > self.last:
+                raise VoiceFormatError("WritingStyle.md: not valid UTF-8")
+            return super().load()
+
+        last = 10**6
+
+    store = Busy(voice=voice_of(settings=Settings(name="mine", inferences=1)))
+    for day in range(4):
+        learn(store, day)
+    for _ in range(3):
+        recount(store, now=WHEN, model=Reader())
+    learn(store, 4)
+    automatic = Settings(name="mine", inferences=1, graduation="automatic", graduate_after=3)
+    store.voice = replace(store.voice, settings=automatic)
+    # The learn's own count, the look at the setting and the consolidation, but not its count.
+    store.loads, store.last = 0, 4
+    learned = learn(store, 5)
+    assert "can't be counted" in (learned.uncounted or "")
+    assert ([p.title for p in learned.preferences], learned.unread) == ([LEAD], 3)
 
 
 def test_learns_against_a_preference_hold_it_back() -> None:

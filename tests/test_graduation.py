@@ -26,7 +26,7 @@ from voice_learner.core.graduation import (
 from voice_learner.core.pairs import Channel, Pair
 from voice_learner.core.preferences import Preference
 from voice_learner.core.swaps import Candidate
-from voice_learner.ports.model import Completion, ModelUnavailableError, Usage
+from voice_learner.ports.model import Completion, ModelError, ModelUnavailableError, Usage
 
 WHEN = datetime(2026, 12, 9, 9, 30, tzinfo=UTC)
 RULES = """\
@@ -399,6 +399,9 @@ def edit(text: str, *, day: int = 0, before: str | None = None, after: str | Non
     )
 
 
+NO_CONFLICT = '{"contradicts": null}'
+
+
 def shown_by(*pairs: Pair) -> Preference:
     return replace(LEAD, pairs=tuple(pair.id for pair in pairs))
 
@@ -429,15 +432,40 @@ def test_rules_that_end_in_an_open_code_block_take_no_preference() -> None:
 
 def test_the_gate_rewrites_the_edits_that_show_a_preference_and_holds_them_to_it() -> None:
     one, two, other = edit("rain"), edit("snow", day=1), edit("wind", day=2)
-    model = FakeModel([two.before, two.after, one.before, one.after])
+    model = FakeModel([NO_CONFLICT, two.before, two.after, one.before, one.after])
     gated = gate_preference(
         shown_by(one, two), voice=voice_of(RULES), pairs=[one, two, other], model=model, replays=4
     )
     assert (gated.vetoed, gated.edits, gated.with_rule) == (False, 2, 0.0)
     assert gated.without > 0
-    assert "Put the conclusion first." not in model.calls[0][1]
-    assert "Put the conclusion first." in model.calls[1][1]
-    assert two.before in model.calls[1][1]
+    assert "Put the conclusion first." not in model.calls[1][1]
+    assert "Put the conclusion first." in model.calls[2][1]
+    assert two.before in model.calls[2][1]
+
+
+def test_a_preference_that_contradicts_a_rule_is_vetoed_with_nothing_replayed() -> None:
+    one = edit("rain")
+    model = FakeModel(['{"contradicts": "1. context first"}'])
+    voice = voice_of("## 1. Context First\n\nGive the reason before the conclusion.\n")
+    gated = gate_preference(shown_by(one), voice=voice, pairs=[one], model=model, replays=4)
+    assert (gated.vetoed, gated.conflict, gated.distances) == (True, "Context First", None)
+    assert "Give the reason" in model.calls[0][0]
+    assert "Put the conclusion first." in model.calls[0][1]
+
+
+@pytest.mark.parametrize(
+    "reply", ["no", "{}", '{"contradicts": "Elsewhere"}', '{"contradicts": 1}']
+)
+def test_an_answer_on_contradicting_that_cant_be_used_is_a_model_that_failed(reply: str) -> None:
+    one = edit("rain")
+    with pytest.raises(ModelError, match="can't be used"):
+        gate_preference(
+            shown_by(one),
+            voice=voice_of(RULES),
+            pairs=[one],
+            model=FakeModel([reply]),
+            replays=4,
+        )
 
 
 def test_the_gate_vetoes_a_preference_that_takes_drafts_further_from_the_person() -> None:
@@ -483,6 +511,13 @@ def test_a_preference_thats_a_rule_holds_itself_back() -> None:
     assert review_preferences([LEAD], [learned()], rules, threshold=3, now=WHEN) == ([], [])
 
 
+def test_a_preferences_rule_the_person_retitled_is_still_there() -> None:
+    rules = parse_rules("## Conclusion First\n\nMine now. Put the conclusion\nfirst. Always.\n")
+    assert review_preferences([LEAD], [learned()], rules, threshold=3, now=WHEN) == ([], [])
+    with pytest.raises(ValueError, match="already"):
+        with_preference(replace(voice_of(), rules=rules), LEAD, WHEN)
+
+
 def test_a_preference_the_person_took_out_is_recorded_and_held_back() -> None:
     ready, removed = review_preferences(
         [replace(LEAD, shown=5)],
@@ -520,3 +555,11 @@ def test_a_preferences_graduation_comes_back_from_its_line_and_a_phrases_line_is
     line = json.loads(graduation_to_line(learned()))
     with pytest.raises(GraduationFormatError, match="true or false"):
         graduation_from_line(json.dumps({**line, "preference": 1}))
+
+
+def test_the_rule_a_preference_contradicts_comes_back_from_its_line() -> None:
+    vetoed = learned(Outcome.VETOED, conflict="Context First")
+    assert graduation_from_line(graduation_to_line(vetoed)) == vetoed
+    line = json.loads(graduation_to_line(vetoed))
+    with pytest.raises(GraduationFormatError, match="conflict"):
+        graduation_from_line(json.dumps({**line, "conflict": 1}))

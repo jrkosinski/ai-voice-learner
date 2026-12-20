@@ -19,8 +19,9 @@ that go against it. One edit, the same text before and after, counts in the earl
 holds it. An edit the learner stops learning from stops counting.
 
 How many calls one recount makes is the voice's `inferences` setting, the newest learns first; 0
-switches inferring off. A reply that can't be used keeps nothing, and its edits are read again at
-the next recount; a model that fails ends the round.
+switches inferring off. Edits the model refuses, or is cut off on, or answers with nothing usable
+would come back the same way: they're recorded as failed, read once more after everything else that
+waits, and then left alone. A model that can't be reached ends the round, and its edits wait.
 """
 
 from __future__ import annotations
@@ -28,24 +29,33 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from voice_learner.core.documents import Document, RuleData
 from voice_learner.core.pairs import ID_LENGTH, Pair
 from voice_learner.core.reasons import bare_title, json_object
 from voice_learner.core.swaps import by_learn
 from voice_learner.core.voice import Voice
 from voice_learner.core.writing import tagged
-from voice_learner.ports.model import Model, ModelError, Usage
+from voice_learner.ports.model import (
+    Model,
+    ModelCutOffError,
+    ModelError,
+    ModelRefusedError,
+    Usage,
+)
 
 # The most edits one call reads; a learn with more takes more calls.
 EDITS_SHOWN = 20
+# How often edits that can't be read are tried before they're left alone.
+TRIES = 2
 # A preference on record as the model is shown it and names it.
 LABEL = re.compile(r"P([1-9][0-9]*)")
 FORMAT_VERSION = 1
-FIELDS = frozenset({"v", "id", "pairs", "showings", "at"})
+FIELDS = frozenset({"v", "id", "pairs", "showings", "at", "failed"})
 SHOWING_FIELDS = frozenset({"title", "rule", "pairs", "against"})
 
 INFERRER = (
@@ -105,11 +115,15 @@ class Showing:
 
 @dataclass(frozen=True, slots=True)
 class Inference:
-    """What the model said about one batch of edits: the edits it read and what they show."""
+    """What the model said about one batch of edits: the edits it read and what they show.
+
+    With `failed`, it said nothing that could be used, for that many times in a row now.
+    """
 
     pairs: tuple[str, ...]
     showings: tuple[Showing, ...]
     at: datetime
+    failed: int = 0
 
     def __post_init__(self) -> None:
         """Refuse a record that couldn't be read back, and keep the time in UTC."""
@@ -117,6 +131,10 @@ class Inference:
             raise ValueError("an inference needs the edits it read")
         if any(set(showing.pairs) - set(self.pairs) for showing in self.showings):
             raise ValueError("a preference names an edit the inference didn't read")
+        if type(self.failed) is not int or self.failed < 0:
+            raise ValueError("failed must be a whole number, 0 or more")
+        if self.failed and self.showings:
+            raise ValueError("an inference that failed shows no preference")
         if not isinstance(self.at, datetime) or self.at.utcoffset() is None:
             raise ValueError("at needs a time zone")
         try:
@@ -152,14 +170,13 @@ class Preference:
 
 @dataclass(frozen=True, slots=True)
 class Inferred:
-    """What a round of inferring did: its records, the batches finished, and what it used.
+    """What a round of inferring did: its records, one a batch, and what it used.
 
-    `failed` says what went wrong, when something did; the batches not finished wait for the next
+    `failed` says what went wrong, when something did. The batches with no record wait for the next
     round.
     """
 
     inferences: tuple[Inference, ...]
-    done: int
     usage: Usage = field(default_factory=Usage)
     failed: str | None = None
 
@@ -167,9 +184,16 @@ class Inferred:
 def pending(inferences: Iterable[Inference], pairs: Iterable[Pair]) -> list[tuple[Pair, ...]]:
     """The edits the model has yet to read, a learn at a time, the newest learn first.
 
-    A learn with more than `EDITS_SHOWN` edits waiting is read in batches.
+    A learn with more than `EDITS_SHOWN` edits waiting is read in batches. Those that failed once
+    come after the rest, and those that failed `TRIES` times no more.
     """
-    read = {key for inference in inferences for key in inference.pairs}
+    tries = failures(inferences)
+    read = {
+        key
+        for inference in inferences
+        for key in inference.pairs
+        if not inference.failed or inference.failed >= TRIES
+    }
     batches: list[tuple[Pair, ...]] = []
     for learn in reversed(by_learn(pairs)):
         waiting = [pair for pair in learn if pair.id not in read]
@@ -177,7 +201,29 @@ def pending(inferences: Iterable[Inference], pairs: Iterable[Pair]) -> list[tupl
             tuple(waiting[start : start + EDITS_SHOWN])
             for start in range(0, len(waiting), EDITS_SHOWN)
         ]
-    return batches
+    return sorted(batches, key=lambda batch: any(pair.id in tries for pair in batch))
+
+
+def failures(inferences: Iterable[Inference]) -> dict[str, int]:
+    """How many times each edit couldn't be read, for those that couldn't be."""
+    return {
+        key: inference.failed
+        for inference in inferences
+        if inference.failed
+        for key in inference.pairs
+    }
+
+
+def is_ruled(rules: Document[RuleData], title: str, rule: str | None = None) -> bool:
+    """Whether the rules have the preference: its title, in any case, or its statement.
+
+    A person may give the rule another title, or move the statement into a rule of their own.
+    """
+    return any(
+        section.title.casefold() == title.casefold()
+        or (rule is not None and rule in " ".join(section.text.split()))
+        for section in rules.sections
+    )
 
 
 def tally(inferences: Iterable[Inference], pairs: Iterable[Pair]) -> list[Preference]:
@@ -196,6 +242,8 @@ def tally(inferences: Iterable[Inference], pairs: Iterable[Pair]) -> list[Prefer
     against: dict[str, set[str]] = {}
     read: set[str] = set()
     for inference in inferences:
+        if inference.failed:
+            continue
         fresh = set(inference.pairs) - read
         read |= fresh
         for showing in inference.showings:
@@ -225,12 +273,14 @@ def infer(
     *,
     at_most: int,
     now: datetime,
+    tries: Mapping[str, int] | None = None,
 ) -> Inferred:
     """Ask the model what up to `at_most` batches of edits show, one call each.
 
     `known` are the preferences on record the edits may show again, less those that are rules now;
-    one a call states is known to the calls after it. A reply that can't be used leaves its batch
-    waiting and goes on to the next.
+    one a call states is known to the calls after it. `tries` is how often each edit couldn't be
+    read before (`failures`). A batch the model can't answer for is recorded as failed, and the
+    round goes on; a model that can't be reached ends it.
     """
     rules = voice.rules.without_blocks().strip()
     system = INFERRER
@@ -240,29 +290,34 @@ def infer(
     record = {
         preference.title.casefold(): (preference.title, preference.rule)
         for preference in known
-        if preference.title.casefold() not in ruled
+        if not is_ruled(voice.rules, preference.title, preference.rule)
     }
     inferences: list[Inference] = []
     usage = Usage()
-    failed: str | None = None
+    problems: list[str] = []
     for batch in batches[:at_most]:
+        ids = tuple(pair.id for pair in batch)
         listed = list(record.values())
         try:
             completion = model.complete(system=system, prompt=_prompt(batch, listed))
+            usage += completion.usage
+            showings = _showings(completion.text, batch, listed, ruled)
+        except (ModelRefusedError, ModelCutOffError, ValueError) as error:
+            if isinstance(error, ModelError):
+                usage += error.usage
+            failed = 1 + max((tries or {}).get(key, 0) for key in ids)
+            then = "they're left alone now" if failed >= TRIES else "they're read once more"
+            problems.append(f"the model couldn't read what some edits show, and {then}: {error}")
+            inferences.append(Inference(ids, (), now, failed))
+            continue
         except ModelError as error:
             usage += error.usage
-            failed = f"the model couldn't read what the edits show: {error}"
+            problems.append(f"the model couldn't read what the edits show: {error}")
             break
-        usage += completion.usage
-        try:
-            showings = _showings(completion.text, batch, listed, ruled)
-        except ValueError as error:
-            failed = f"what the model said the edits show can't be used: {error}"
-            continue
         for showing in showings:
             record.setdefault(showing.title.casefold(), (showing.title, showing.rule))
-        inferences.append(Inference(tuple(pair.id for pair in batch), showings, now))
-    return Inferred(tuple(inferences), len(inferences), usage, failed)
+        inferences.append(Inference(ids, showings, now))
+    return Inferred(tuple(inferences), usage, "; ".join(problems) or None)
 
 
 def inference_to_line(inference: Inference) -> str:
@@ -301,7 +356,10 @@ def inference_from_line(line: str) -> Inference:
         raise PreferenceFormatError(f"at {record['at']!r} isn't an ISO time") from error
     try:
         inference = Inference(
-            _ids(record.get("pairs")), tuple(_showing(showing) for showing in showings), at
+            _ids(record.get("pairs")),
+            tuple(_showing(showing) for showing in showings),
+            at,
+            record.get("failed", 0),
         )
     except PreferenceFormatError:
         raise
@@ -328,7 +386,7 @@ def _ids(value: object) -> tuple[str, ...]:
 
 
 def _content(inference: Inference) -> dict[str, Any]:
-    return {
+    content: dict[str, Any] = {
         "pairs": list(inference.pairs),
         "showings": [
             {
@@ -340,6 +398,9 @@ def _content(inference: Inference) -> dict[str, Any]:
             for showing in inference.showings
         ],
     }
+    if inference.failed:
+        content["failed"] = inference.failed
+    return content
 
 
 def _prompt(batch: Sequence[Pair], known: Sequence[tuple[str, str]]) -> str:
@@ -360,40 +421,57 @@ def _prompt(batch: Sequence[Pair], known: Sequence[tuple[str, str]]) -> str:
 def _showings(
     text: str, batch: Sequence[Pair], known: Sequence[tuple[str, str]], ruled: set[str]
 ) -> tuple[Showing, ...]:
-    """The preferences the model answered, checked; a ValueError says what's wrong with them.
+    """The preferences the model answered, checked; a ValueError when none can be used.
 
-    One with the title of a rule is the rule's, and dropped. One named twice is one showing.
+    An entry that can't be used is dropped, and so is one with the title of a rule, which is the
+    rule's. One named twice is one showing.
     """
     entries = json_object(text).get("preferences")
     if not isinstance(entries, list):
         raise ValueError("preferences must be a list")
     titles = {title.casefold(): (title, rule) for title, rule in known}
     found: dict[tuple[str, bool], tuple[str, str, set[int]]] = {}
+    bad: ValueError | None = None
     for entry in entries:
-        if not isinstance(entry, dict):
-            raise ValueError("each preference must be an object")
-        against = entry.get("against", False)
-        if type(against) is not bool:
-            raise ValueError("against must be true or false")
-        edits = _edits(entry.get("edits"), len(batch))
-        recorded = entry.get("recorded")
-        if recorded is not None:
-            title, rule = _recorded(recorded, known)
-        else:
-            title = bare_title(_line(entry, "title"))
-            rule = _line(entry, "rule")
-            if not title:
-                raise ValueError("title must be text")
-            if title.casefold() in ruled:
-                continue
-            if title.casefold() not in titles and against:
-                raise ValueError("a new preference can't be one the edits go against")
-            title, rule = titles.setdefault(title.casefold(), (title, rule))
+        try:
+            title, rule, edits, against = _entry(entry, len(batch), known, titles)
+        except ValueError as error:
+            bad = error
+            continue
+        if entry.get("recorded") is None and title.casefold() in ruled:
+            continue
+        titles.setdefault(title.casefold(), (title, rule))
         found.setdefault((title.casefold(), against), (title, rule, set()))[2].update(edits)
+    if bad is not None and not found:
+        raise bad
     return tuple(
         Showing(title, rule, tuple(batch[number - 1].id for number in sorted(edits)), against)
         for (_, against), (title, rule, edits) in found.items()
     )
+
+
+def _entry(
+    entry: object,
+    edits_shown: int,
+    known: Sequence[tuple[str, str]],
+    titles: Mapping[str, tuple[str, str]],
+) -> tuple[str, str, set[int], bool]:
+    """One preference in the reply: its title, its statement, its edits and whether it's against."""
+    if not isinstance(entry, dict):
+        raise ValueError("each preference must be an object")
+    against = entry.get("against") or False
+    if type(against) is not bool:
+        raise ValueError("against must be true or false")
+    edits = _edits(entry.get("edits"), edits_shown)
+    recorded = entry.get("recorded")
+    if recorded is not None:
+        return *_recorded(recorded, known), edits, against
+    title, rule = bare_title(_line(entry, "title")), _line(entry, "rule")
+    if not title:
+        raise ValueError("title must be text")
+    if title.casefold() not in titles and against:
+        raise ValueError("a new preference can't be one the edits go against")
+    return *titles.get(title.casefold(), (title, rule)), edits, against
 
 
 def _recorded(label: object, known: Sequence[tuple[str, str]]) -> tuple[str, str]:

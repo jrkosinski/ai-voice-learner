@@ -104,6 +104,41 @@ def test_the_voice_built_keeps_the_rules_folders_switches(tmp_path: Path) -> Non
     assert f"| Switched off | {switched} |" in (out / "summary.md").read_text()
 
 
+def test_the_summary_says_what_went_wrong_in_the_reading_under_its_own_heading(
+    tmp_path: Path,
+) -> None:
+    def refusing(system: str, prompt: str) -> str:
+        return "no" if '"preferences"' in prompt else rewriting(system, prompt)
+
+    folder, out = make_set(tmp_path / "set"), tmp_path / "out"
+    args = ["--rules", str(RULES), "--set", str(folder), "--out", str(out), "--inferences", "1"]
+    assert main(args, FakeModel(answers=refusing, name="fake")) == 0
+    summary = (out / "summary.md").read_text()
+    assert "Went wrong while the edits were read and counted:\n\n- the model couldn't" in summary
+    assert "Skipped by the consolidation" not in summary
+
+
+@pytest.mark.parametrize("count", ["-1", "x", "1.5"])
+def test_inferences_that_arent_a_count_stop_the_run_before_it_makes_anything(
+    tmp_path: Path, count: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder, out = make_set(tmp_path / "set"), tmp_path / "out"
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "--rules",
+                str(RULES),
+                "--set",
+                str(folder),
+                "--out",
+                str(out),
+                f"--inferences={count}",
+            ]
+        )
+    assert "0 or more" in capsys.readouterr().err
+    assert not out.exists()
+
+
 def test_the_summary_can_go_to_another_file_too(tmp_path: Path) -> None:
     folder = make_set(tmp_path / "set")
     summary = tmp_path / "all.md"

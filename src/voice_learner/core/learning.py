@@ -90,7 +90,7 @@ from voice_learner.core.hunks import hunks
 from voice_learner.core.judging import judge, judged_rules, pending, valid
 from voice_learner.core.layers import edited, notice_essence, notice_rules
 from voice_learner.core.pairs import Channel, Context, Pair, Reason
-from voice_learner.core.preferences import Preference, infer, tally
+from voice_learner.core.preferences import Preference, failures, infer, tally
 from voice_learner.core.preferences import pending as unread_edits
 from voice_learner.core.questions import Answer, Question, broken_rules
 from voice_learner.core.reasons import (
@@ -351,9 +351,11 @@ def recount(store: VoiceStore, *, now: datetime, model: Model | None = None) -> 
 
 
 def _tally(
-    store: VoiceStore, now: datetime, model: Model | None
+    store: VoiceStore, now: datetime, model: Model | None, *, reading: bool = True
 ) -> tuple[Counted, Voice, Document[RuleData], list[Graduation]]:
     """Judge what waits, count everything, and find what the person took out of the rules.
+
+    With `reading` False, the edits given no reason aren't put to the model, and wait.
 
     Returns the counts and candidates, the voice as read, its rules with the counts in them, and a
     record of each graduate taken out.
@@ -383,7 +385,9 @@ def _tally(
         judged_rules=judged_rules(voice),
     )
     rules = with_counts(voice.rules, counts)
-    read = _inferred(store, voice, _unexplained(pairs, entries), model, now, problems)
+    read = _inferred(
+        store, voice, _unexplained(pairs, entries), model if reading else None, now, problems
+    )
     threshold = voice.settings.graduate_after
     found = candidates(voice, pairs, threshold=threshold)
     removed: list[Graduation] = []
@@ -470,7 +474,7 @@ def _inferred(
     batches = unread_edits(kept, pairs)
     if not batches or model is None:
         return _Shown(True, known, unread=sum(map(len, batches)))
-    read = infer(voice, batches, known, model, at_most=at_most, now=now)
+    read = infer(voice, batches, known, model, at_most=at_most, now=now, tries=failures(kept))
     if read.failed is not None:
         problems.append(read.failed)
     if read.inferences:
@@ -640,13 +644,15 @@ def _decided(
     return decided
 
 
-def _counted(store: VoiceStore, now: datetime, model: Model | None) -> Counted:
+def _counted(
+    store: VoiceStore, now: datetime, model: Model | None, *, reading: bool = True
+) -> Counted:
     """Count again, saving what can be saved; `skipped` says what went wrong, when anything did.
 
     Counts that can't be saved, or removals that can't be recorded, leave the rest counted.
     """
     try:
-        counted, voice, rules, removed = _tally(store, now, model)
+        counted, voice, rules, removed = _tally(store, now, model, reading=reading)
     except LearningError as error:
         return Counted({}, skipped=str(error))
     kept = _keep(store, voice, rules, now)
@@ -667,9 +673,9 @@ class Consolidated:
     out; the candidates it skipped, each with why; the rules and the claims the person edited,
     pinned now; why the evidence wasn't counted again after it, when it couldn't be; the edits and
     paragraphs the model judged in the recount, and those still waiting; the candidates still open
-    after it; `inferred`, `preferences` and `unread` as a learn has them, after it; and what the
-    gate, the judging and the inferring used. A preference graduated, vetoed or taken out is a
-    `Graduation` with `preference` set.
+    after it, and the `preferences`; how many edits given no reason are `unread`, which a learn
+    reads and a consolidation doesn't; and what the gate and the judging used. A preference
+    graduated, vetoed or taken out is a `Graduation` with `preference` set.
     """
 
     graduated: tuple[Graduation, ...] = ()
@@ -682,7 +688,6 @@ class Consolidated:
     judged: int = 0
     waiting: int = 0
     candidates: tuple[Candidate, ...] = ()
-    inferred: tuple[Preference, ...] = ()
     preferences: tuple[Preference, ...] = ()
     unread: int = 0
     usage: Usage = field(default_factory=Usage)
@@ -695,8 +700,9 @@ def consolidate(store: VoiceStore, *, now: datetime, model: Model | None = None)
     With the voice's `replays` at 0 the gate is off, and candidates graduate with no model. The
     person's edits to the rules are noticed first, and pinned before anything graduates. The rules
     are saved first, with those edits recorded just before, and the graduations after: rules that
-    can't be saved record no graduation. Rules saved for the person's edits alone are left to the
-    count after it when they can't be.
+    can't be saved record no graduation, and rules that are read-only are refused before the gate
+    asks the model anything. Rules saved for the person's edits alone are left to the count after it
+    when they can't be. Preferences that can't be read graduate none, and `uncounted` says so.
     """
     _check_time(now)
     try:
@@ -704,7 +710,6 @@ def consolidate(store: VoiceStore, *, now: datetime, model: Model | None = None)
         entries = store.questions.read()
         recorded = store.pairs.read()
         records = store.graduations.read()
-        inferences = store.preferences.read() if voice.settings.inferences else []
         written = store.written_rules()
         noticed = notice_rules(voice.rules, written, now=now)
     except (ValueError, OSError) as error:
@@ -720,16 +725,24 @@ def consolidate(store: VoiceStore, *, now: datetime, model: Model | None = None)
         threshold=settings.graduate_after,
         now=now,
     )
+    # A record that can't be read is said by the count at the end, which reads it again.
+    shown = _inferred(store, voice, _unexplained(pairs, entries), None, now, [])
     ready: list[Preference] = []
-    if settings.inferences:
+    if shown.counted:
         ready, gone = review_preferences(
-            tally(inferences, _unexplained(pairs, entries)),
+            shown.preferences,
             records,
             voice.rules,
             threshold=settings.graduate_after,
             now=now,
         )
         removed += gone
+    if eligible or ready:
+        try:
+            store.check_rules()
+        except ReadOnlyError as error:
+            message = f"the rules can't be saved: {_cause(error)}; no graduation was recorded"
+            raise LearningError(message) from error
     rules = noticed.document
     graduated: list[Graduation] = []
     vetoed: list[Graduation] = []
@@ -826,6 +839,7 @@ def consolidate(store: VoiceStore, *, now: datetime, model: Model | None = None)
             saved = True
         except (ValueError, OSError) as error:
             if changed:
+                _keep_vetoes(store, vetoed)
                 message = f"the rules can't be saved: {_cause(error)}; no graduation was recorded"
                 raise LearningError(message, usage=usage) from error
     if removed or graduated or vetoed:
@@ -835,7 +849,7 @@ def consolidate(store: VoiceStore, *, now: datetime, model: Model | None = None)
             saved_now = "the rules are saved; " if saved else ""
             message = f"{saved_now}the record of what graduated can't be kept: {_cause(error)}"
             raise LearningError(message, usage=usage) from error
-    counted = _counted(store, now, model)
+    counted = _counted(store, now, model, reading=False)
     return Consolidated(
         tuple(graduated),
         tuple(vetoed),
@@ -847,20 +861,38 @@ def consolidate(store: VoiceStore, *, now: datetime, model: Model | None = None)
         counted.judged,
         counted.waiting,
         counted.candidates,
-        counted.inferred,
         counted.preferences,
         counted.unread,
         usage + counted.usage,
     )
 
 
+def _keep_vetoes(store: VoiceStore, vetoed: list[Graduation]) -> None:
+    """Record the vetoes of a consolidation whose rules couldn't be saved.
+
+    The gate was paid for, and a veto stands whatever became of the rules. A record that can't be
+    kept either is left out: the rules are what the person is told about.
+    """
+    try:
+        store.graduations.append(vetoed)
+    except OSError:
+        return
+
+
 def _settled(
     outcome: Outcome, preference: Preference, rule: str, gated: Gated | None, now: datetime
 ) -> Graduation:
     """The record of a preference graduated or vetoed."""
-    distances = gated.distances if gated is not None else None
     return Graduation(
-        outcome, preference.title, (), rule, preference.shown, now, distances, preference=True
+        outcome,
+        preference.title,
+        (),
+        rule,
+        preference.shown,
+        now,
+        gated.distances if gated is not None else None,
+        preference=True,
+        conflict=gated.conflict if gated is not None else None,
     )
 
 
@@ -979,11 +1011,15 @@ def _record(
     judged, waiting = counted.judged, counted.waiting
     pinned += counted.pinned
     claims = counted.pinned_claims
-    inferred, preferences, unread_now = counted.inferred, counted.preferences, counted.unread
+    preferences = counted.preferences
     if consolidated is not None:
-        later = {preference.title: preference for preference in consolidated.inferred}
-        inferred = tuple(later.pop(p.title, p) for p in inferred) + tuple(later.values())
-        preferences, unread_now = consolidated.preferences, consolidated.unread
+        # Worked out from the learn's own count: the consolidation's may not have run.
+        settled = {
+            graduate.phrase.casefold()
+            for graduate in consolidated.graduated + consolidated.vetoed
+            if graduate.preference
+        }
+        preferences = tuple(p for p in preferences if p.title.casefold() not in settled)
         uncounted, offered = consolidated.uncounted, consolidated.candidates
         removed += consolidated.removed
         pinned += consolidated.pinned
@@ -1004,9 +1040,9 @@ def _record(
         removed=removed,
         pinned=pinned,
         pinned_claims=claims,
-        inferred=inferred,
+        inferred=counted.inferred,
         preferences=preferences,
-        unread=unread_now,
+        unread=counted.unread,
         consolidated=consolidated,
         unconsolidated=unconsolidated,
         usage=usage + counted.usage + spent,

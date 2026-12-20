@@ -373,11 +373,19 @@ def test_saving_writes_through_a_symlink_and_keeps_the_files_mode(tmp_path: Path
     assert not list(tmp_path.glob("**/.*tmp*"))
 
 
+def test_rules_that_can_be_written_or_made_pass_the_check(tmp_path: Path) -> None:
+    VoiceFolder(tmp_path).check_rules()
+    (tmp_path / "WritingStyle.md").write_text("## One\n", encoding="utf-8")
+    VoiceFolder(tmp_path).check_rules()
+
+
 def test_a_read_only_file_is_left_alone(tmp_path: Path) -> None:
     folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
     (folder / "WritingStyle.md").chmod(0o444)
     store = VoiceFolder(folder)
     try:
+        with pytest.raises(ReadOnlyError, match="read-only"):
+            VoiceFolder(folder).check_rules()
         with pytest.raises(ReadOnlyError, match="read-only"):
             store.save_rules(store.load().rules.with_data("Fewer Words", RuleData(pinned=True)))
         assert (folder / "WritingStyle.md").read_bytes().decode() == RULES
