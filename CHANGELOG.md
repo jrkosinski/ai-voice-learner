@@ -9,6 +9,12 @@ its GitHub release notes.
 
 ### Added
 
+- Preferences: the model reads each edit given no reason for what it shows about how the person
+  writes, names one on record when an edit shows it again in other words, and keeps what it said in
+  `preferences.jsonl`. One shown in `graduate_after` learns, net of those against it, graduates as a
+  rule of its own behind a replay gate. `inferences` in `voice.toml` caps the calls a recount makes,
+  and 0 switches it off. On by default: a learn with no reason makes a model call it didn't before.
+  A line in `graduations.jsonl` about a preference has a new field, which 0.0.1 refuses
 - Main protected: changes only through pull requests whose CI checks pass, and release tags made
   only by an admin, as GitHub rulesets in `.github/rulesets/`; the `pypi` environment deploys only
   from a release tag

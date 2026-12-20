@@ -199,7 +199,10 @@ which were learned by hand from the same edits; a voice that starts from nothing
 often enough graduates into the rules. A learn with no reason asks the model nothing, and the model
 judges nothing in this voice; the run pays for the gate and the rewrites alone. An edit that breaks
 one of the rules asks no question, which nothing in the run would answer, and is learned from as
-any other. `docs/decisions/0026` says why. The rules copied in are the person's, never saved by the
+any other. `docs/decisions/0026` says why. `--inferences N` adds one thing the model is asked: what
+the edits given no reason show, read in up to N calls before the consolidation, which then
+graduates the preferences they keep showing (`docs/decisions/0028`). Without it that's off, and a
+run compares with the ones before it. The rules copied in are the person's, never saved by the
 system: the first save pins every one of them, and graduation grows none of their bans
 (`docs/decisions/0027`).
 

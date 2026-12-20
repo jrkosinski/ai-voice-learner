@@ -11,6 +11,7 @@ from pathlib import Path
 from voice_learner.adapters.graduation_file import JsonlGraduationLog
 from voice_learner.adapters.judgment_file import JsonlJudgmentLog
 from voice_learner.adapters.pair_file import JsonlPairLog
+from voice_learner.adapters.preference_file import JsonlPreferenceLog
 from voice_learner.adapters.question_file import JsonlQuestionLog
 from voice_learner.core.documents import (
     ClaimData,
@@ -32,6 +33,7 @@ PAIRS = "pairs.jsonl"
 QUESTIONS = "questions.jsonl"
 GRADUATIONS = "graduations.jsonl"
 JUDGMENTS = "judgments.jsonl"
+PREFERENCES = "preferences.jsonl"
 SAMPLES = "samples"
 WRITTEN = ".written"
 SAMPLE_SUFFIXES = (".md", ".markdown", ".txt")
@@ -60,6 +62,7 @@ class VoiceFolder:
         self._questions = JsonlQuestionLog(path / QUESTIONS)
         self._graduations = JsonlGraduationLog(path / GRADUATIONS)
         self._judgments = JsonlJudgmentLog(path / JUDGMENTS)
+        self._preferences = JsonlPreferenceLog(path / PREFERENCES)
 
     @property
     def pairs(self) -> JsonlPairLog:
@@ -80,6 +83,11 @@ class VoiceFolder:
     def judgments(self) -> JsonlJudgmentLog:
         """The model's verdicts on the voice's texts, in `judgments.jsonl`."""
         return self._judgments
+
+    @property
+    def preferences(self) -> JsonlPreferenceLog:
+        """What the voice's edits given no reason show, in `preferences.jsonl`."""
+        return self._preferences
 
     def load(self) -> Voice:
         """Read the voice, naming the file in any error."""
@@ -114,6 +122,10 @@ class VoiceFolder:
             Sample(path.name, self._text(f"{SAMPLES}/{path.name}").removeprefix("\ufeff"))
             for path in found
         ]
+
+    def check_rules(self) -> None:
+        """Refuse a `WritingStyle.md` that's read-only; one that isn't there can be made."""
+        self._check_writable(RULES, (self.path / RULES).resolve())
 
     def save_rules(self, rules: Document[RuleData]) -> Document[RuleData]:
         """Write `WritingStyle.md`, and return the rules as saved for the next change."""
@@ -178,6 +190,10 @@ class VoiceFolder:
         if self._text(name) != source:
             raise VoiceFormatError(f"{name} changed since it was read; load the voice again first")
 
+    def _check_writable(self, name: str, target: Path) -> None:
+        if target.exists() and not os.access(target, os.W_OK):
+            raise ReadOnlyError(f"{name} is read-only; the system leaves it alone")
+
     def _write(self, name: str, source: str, text: str) -> None:
         self._replace(name, source, text)
         self._keep_copy(name, text)
@@ -191,8 +207,7 @@ class VoiceFolder:
             with target.open("xb") as file:
                 file.write(text.encode("utf-8"))
             return
-        if not os.access(target, os.W_OK):
-            raise ReadOnlyError(f"{name} is read-only; the system leaves it alone")
+        self._check_writable(name, target)
         mode = stat.S_IMODE(target.stat().st_mode)
         handle, temporary_name = tempfile.mkstemp(
             dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"

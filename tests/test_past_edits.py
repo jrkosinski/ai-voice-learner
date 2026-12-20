@@ -1,7 +1,7 @@
 """The past-edits eval: each held-out edit scored cold, in the learned voice and after samples."""
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 
 from fakes import FakeModel, FakeVoiceStore, voice_of
@@ -58,7 +58,7 @@ def test_building_learns_the_pairs_oldest_first_and_consolidates_once() -> None:
 
 
 def test_building_runs_the_gate_with_the_model_and_counts_what_it_used() -> None:
-    store = FakeVoiceStore(voice=voice_of(BANNED))
+    store = FakeVoiceStore(voice=voice_of(BANNED, settings=Settings(name="mine", inferences=0)))
     model = Echo()
     built = build(store, habit(), model=model, now=WHEN + timedelta(days=1))
     assert built.graduated == ("utilize",)
@@ -84,7 +84,7 @@ def test_a_pair_the_voice_holds_already_isnt_counted_as_learned() -> None:
 
 
 def test_a_consolidation_that_fails_is_a_problem_not_a_crash() -> None:
-    store = FakeVoiceStore(voice=voice_of(BANNED))
+    store = FakeVoiceStore(voice=voice_of(BANNED, settings=Settings(name="mine", inferences=0)))
 
     class Refusing(Echo):
         def complete(self, **_request: str) -> Completion:
@@ -232,3 +232,63 @@ def test_a_pair_set_aside_behind_a_question_is_counted_as_waiting() -> None:
     built = build(store, pairs, None, now=WHEN + timedelta(days=1))
     assert (built.learned, built.questioned) == (2, 1)
     assert "2 pairs learned, 1 waiting on a question" in describe(built)
+
+
+class Reading(Echo):
+    """An `Echo` that finds one preference in whatever edits it's shown; `down` refuses them."""
+
+    down: bool = False
+
+    def complete(self, *, system: str, prompt: str) -> Completion:
+        """Name the preference, or refuse, when asked what the edits show."""
+        if '"preferences"' not in prompt:
+            return super().complete(system=system, prompt=prompt)
+        self.calls.append((system, prompt))
+        if self.down:
+            raise ModelRefusedError("declined")
+        found = {"recorded": "P1"} if "P1. Short" in prompt else {"title": "Short", "rule": "Cut."}
+        text = json.dumps({"preferences": [{**found, "edits": [1]}]})
+        return Completion(text, Usage(output_tokens=1), self.name)
+
+
+def inferring(inferences: int) -> FakeVoiceStore:
+    settings = Settings(
+        name="mine", inferences=inferences, replays=0, judgments=0, count_swaps=False
+    )
+    return FakeVoiceStore(voice=voice_of("", settings=settings))
+
+
+def test_a_voice_that_infers_has_its_edits_read_before_it_consolidates() -> None:
+    built = build(inferring(3), habit(), model=Reading(), now=WHEN + timedelta(days=1))
+    assert (built.graduated, built.usage.output_tokens, built.problems) == (("Short",), 3, ())
+    assert built.uncounted == ()
+
+
+def test_the_build_makes_no_more_reading_calls_than_the_voice_allows() -> None:
+    model = Reading()
+    build(inferring(2), habit(5), model=model, now=WHEN + timedelta(days=1))
+    assert len(model.calls) == 2
+
+
+def test_what_went_wrong_in_the_reading_isnt_a_candidate_skipped() -> None:
+    model = Reading()
+    model.down = True
+    built = build(inferring(1), habit(), model=model, now=WHEN + timedelta(days=1))
+    assert built.problems == ()
+    assert "declined" in built.uncounted[0]
+
+
+def test_a_preference_thats_ready_is_among_the_candidates_left() -> None:
+    store = inferring(3)
+    store.voice = replace(store.voice, settings=replace(store.voice.settings, replays=1))
+
+    class Failing(Reading):
+        def complete(self, *, system: str, prompt: str) -> Completion:
+            """Read the edits, and fail the gate."""
+            if '"preferences"' not in prompt:
+                raise ModelRefusedError("declined")
+            return super().complete(system=system, prompt=prompt)
+
+    built = build(store, habit(), model=Failing(), now=WHEN + timedelta(days=1))
+    assert (built.graduated, built.candidates) == ((), 1)
+    assert built.problems[0].startswith("Short: ")

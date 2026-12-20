@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tomllib
@@ -15,7 +16,7 @@ import pytest
 from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 
-from fakes import FakeModel, FakeVoiceStore, FakeWorkspace, verdicts, voice_of
+from fakes import FakeModel, FakeVoiceStore, FakeWorkspace, MemoryLog, verdicts, voice_of
 from voice_learner.adapters import mcp_server
 from voice_learner.adapters.claude import ClaudeModel
 from voice_learner.adapters.claude_code import ClaudeCodeModel
@@ -25,6 +26,7 @@ from voice_learner.core.baselines import Baseline, Kind
 from voice_learner.core.documents import VoiceFormatError, parse_essence
 from voice_learner.core.graduation import Graduation, Outcome
 from voice_learner.core.pairs import Channel, Pair, Reason
+from voice_learner.core.preferences import Inference
 from voice_learner.core.questions import Answer, Question
 from voice_learner.core.voice import Settings
 from voice_learner.ports.model import ModelUnavailableError, Usage
@@ -45,7 +47,7 @@ def anyio_backend() -> str:
 
 
 def settings(**values: Any) -> Settings:
-    return Settings(name="mine", read_reasons=False, **values)
+    return Settings(name="mine", read_reasons=False, **{"inferences": 0, **values})
 
 
 def store(rules: str = RULES, **values: Any) -> FakeVoiceStore:
@@ -334,7 +336,14 @@ async def test_learn_reports_the_phrases_the_voice_could_ban() -> None:
     )
     _, report, _ = await served.call("learn", document="new.md", before="old.md")
     assert report["candidates"] == [
-        {"phrase": "utilize", "taken_out": 3, "alternatives": ["use"], "rule": None}
+        {
+            "phrase": "utilize",
+            "taken_out": 3,
+            "alternatives": ["use"],
+            "rule": None,
+            "preference": False,
+            "conflict": None,
+        }
     ]
 
 
@@ -353,6 +362,8 @@ async def test_learn_and_answer_report_the_graduates_found_taken_out() -> None:
             "taken_out": 1,
             "alternatives": ["use"],
             "rule": "Learned Word Choices",
+            "preference": False,
+            "conflict": None,
         }
     ]
     assert [g.outcome for g in served.store.graduations.items] == [
@@ -469,6 +480,8 @@ async def test_consolidate_graduates_the_candidates_and_reports_them() -> None:
             "taken_out": 3,
             "alternatives": ["use"],
             "rule": "Learned Word Choices",
+            "preference": False,
+            "conflict": None,
         }
     ]
     assert (report["vetoed"], report["removed"], report["skipped"], report["candidates"]) == (
@@ -537,6 +550,7 @@ async def test_voice_shows_each_layer_and_the_open_questions() -> None:
             "graduation": "manual",
             "replays": 4,
             "judgments": 20,
+            "inferences": 0,
         },
         "rules": [
             {
@@ -550,7 +564,54 @@ async def test_voice_shows_each_layer_and_the_open_questions() -> None:
         "examples": False,
         "pairs": 1,
         "questions": [{"id": asked.id, "text": "Was that this once?", "rule": "Banned Words"}],
+        "preferences": [],
+        "uncounted": None,
     }
+
+
+@pytest.mark.anyio
+async def test_voice_shows_the_rest_when_the_preferences_cant_be_read() -> None:
+    class Damaged(MemoryLog[Inference]):
+        def read(self) -> list[Inference]:
+            raise ValueError("preferences.jsonl, line 1: not valid JSON")
+
+    served = Served(voices={"mine": store(inferences=5)})
+    served.store.preferences = Damaged()
+    errored, report, _ = await served.call("voice")
+    assert not errored
+    assert ([rule["title"] for rule in report["rules"]], report["preferences"]) == (
+        ["Banned Words"],
+        [],
+    )
+    assert "line 1: not valid JSON" in report["uncounted"]
+
+
+@pytest.mark.anyio
+async def test_learn_consolidate_and_voice_report_the_preferences_edits_show() -> None:
+    rule = {"title": "Lead With the Point", "rule": "Put the conclusion first."}
+    said = json.dumps({"preferences": [{"recorded": None, **rule, "edits": [1]}]})
+    served = Served(
+        answers=[said],
+        voices={"mine": store("", inferences=5, graduate_after=1, replays=0, judgments=0)},
+        files={"a.md": "Because of the rain, we wait.\n", "b.md": "We wait because of the rain.\n"},
+    )
+    shown = {**rule, "shown": 1, "against": 0}
+    _, learned, _ = await served.call("learn", document="b.md", before="a.md")
+    assert (learned["inferred"], learned["preferences"], learned["unread"]) == ([shown], [shown], 0)
+    _, report, _ = await served.call("voice")
+    assert report["preferences"] == [shown]
+    _, done, _ = await served.call("consolidate")
+    assert done["graduated"] == [
+        {
+            "phrase": rule["title"],
+            "taken_out": 1,
+            "alternatives": [],
+            "rule": rule["title"],
+            "preference": True,
+            "conflict": None,
+        }
+    ]
+    assert (done["preferences"], done["unread"]) == ([], 0)
 
 
 @pytest.mark.anyio

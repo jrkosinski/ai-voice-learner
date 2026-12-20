@@ -31,6 +31,7 @@ def toml(settings: Settings) -> str:
         f"graduation = {_text(settings.graduation)}",
         f"replays = {settings.replays}",
         f"judgments = {settings.judgments}",
+        f"inferences = {settings.inferences}",
     ]
     return "\n".join(lines) + "\n"
 
@@ -38,7 +39,8 @@ def toml(settings: Settings) -> str:
 def switched_off(settings: Settings) -> list[str]:
     """The settings that switch a mechanism off, in the order `Settings` has them.
 
-    A switch that's false, and a count at 0: the replay gate's `replays`, the model's `judgments`.
+    A switch that's false, and a count at 0: the replay gate's `replays`, the model's `judgments`
+    and `inferences`.
     """
     off: list[str] = []
     for field in fields(settings):

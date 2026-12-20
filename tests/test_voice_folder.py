@@ -10,6 +10,7 @@ import pytest
 from voice_learner.adapters.graduation_file import JsonlGraduationLog
 from voice_learner.adapters.judgment_file import JsonlJudgmentLog
 from voice_learner.adapters.pair_file import JsonlPairLog
+from voice_learner.adapters.preference_file import JsonlPreferenceLog
 from voice_learner.adapters.question_file import JsonlQuestionLog
 from voice_learner.adapters.voice_folder import VoiceFolder
 from voice_learner.core.documents import ReadOnlyError, RuleData, VoiceFormatError, parse_rules
@@ -17,6 +18,7 @@ from voice_learner.core.evidence import Sample
 from voice_learner.core.graduation import Graduation, Outcome
 from voice_learner.core.judging import Judgment
 from voice_learner.core.pairs import Channel, Pair
+from voice_learner.core.preferences import Inference, Showing
 from voice_learner.core.questions import Question
 from voice_learner.core.voice import Settings, parse_settings
 from voice_learner.ports.voices import VoiceStore
@@ -115,6 +117,8 @@ def test_a_voice_that_names_no_model_leaves_it_to_the_adapter() -> None:
         ("[learning]\nreplays = true", "replays"),
         ("[learning]\njudgments = -1", "judgments"),
         ("[learning]\njudgments = 2.5", "judgments"),
+        ("[learning]\ninferences = -1", "inferences"),
+        ("[learning]\ninferences = true", "inferences"),
         ("[writing]\nlength = 3", "length"),
         ("[model]\ntemperature = 0.2", "temperature"),
     ],
@@ -369,11 +373,19 @@ def test_saving_writes_through_a_symlink_and_keeps_the_files_mode(tmp_path: Path
     assert not list(tmp_path.glob("**/.*tmp*"))
 
 
+def test_rules_that_can_be_written_or_made_pass_the_check(tmp_path: Path) -> None:
+    VoiceFolder(tmp_path).check_rules()
+    (tmp_path / "WritingStyle.md").write_text("## One\n", encoding="utf-8")
+    VoiceFolder(tmp_path).check_rules()
+
+
 def test_a_read_only_file_is_left_alone(tmp_path: Path) -> None:
     folder = make_voice(tmp_path, **{"WritingStyle.md": RULES})
     (folder / "WritingStyle.md").chmod(0o444)
     store = VoiceFolder(folder)
     try:
+        with pytest.raises(ReadOnlyError, match="read-only"):
+            VoiceFolder(folder).check_rules()
         with pytest.raises(ReadOnlyError, match="read-only"):
             store.save_rules(store.load().rules.with_data("Fewer Words", RuleData(pinned=True)))
         assert (folder / "WritingStyle.md").read_bytes().decode() == RULES
@@ -435,3 +447,19 @@ def test_an_edit_in_the_last_moment_before_saving_wins_and_leaves_no_file_behind
         store.save_rules(rules)
     assert "Added by Hand" in (folder / "WritingStyle.md").read_text(encoding="utf-8")
     assert [path.name for path in folder.iterdir()] == ["WritingStyle.md"]
+
+
+def test_the_preferences_are_the_folders_preferences_jsonl(tmp_path: Path) -> None:
+    folder = make_voice(tmp_path)
+    inference = Inference(
+        ("a" * 16,),
+        (Showing("Lead With the Point", "Put it first.", ("a" * 16,)),),
+        datetime(2026, 12, 20, tzinfo=UTC),
+    )
+    VoiceFolder(folder).preferences.append([inference])
+    assert JsonlPreferenceLog(folder / "preferences.jsonl").read() == [inference]
+
+
+def test_a_recount_reads_five_calls_of_edits_unless_a_voice_says_otherwise() -> None:
+    assert parse_settings("", default_name="x").inferences == 5
+    assert parse_settings("[learning]\ninferences = 0\n", default_name="x").inferences == 0

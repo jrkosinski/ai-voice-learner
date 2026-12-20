@@ -28,14 +28,17 @@ def test_every_setting_reads_back() -> None:
         graduation="automatic",
         replays=0,
         judgments=0,
+        inferences=0,
     )
     assert parse_settings(toml(settings), default_name="other") == settings
 
 
 def test_the_switches_off_are_named_in_the_settings_order() -> None:
     assert switched_off(Settings(name="mine")) == []
-    off = Settings(name="mine", cut_pass=False, count_swaps=False, replays=0, judgments=0)
-    assert switched_off(off) == ["cut_pass", "count_swaps", "replays", "judgments"]
+    off = Settings(
+        name="mine", cut_pass=False, count_swaps=False, replays=0, judgments=0, inferences=0
+    )
+    assert switched_off(off) == ["cut_pass", "count_swaps", "replays", "judgments", "inferences"]
 
 
 def test_a_name_with_a_quote_in_it_is_kept_whole() -> None:

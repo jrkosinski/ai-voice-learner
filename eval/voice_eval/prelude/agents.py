@@ -57,6 +57,7 @@ LEARNING = Settings(
     ask_broken_rules=False,
     graduation="automatic",
     judgments=0,
+    inferences=0,
 )
 
 # How the core words a candidate skipped because the gate's model failed, in `Consolidated.skipped`.

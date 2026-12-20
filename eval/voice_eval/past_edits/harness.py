@@ -29,7 +29,7 @@ from datetime import datetime
 from voice_eval.prelude.cost import edit_cost
 from voice_eval.prelude.run import STOP_AFTER
 from voice_eval.rewrites import SAMPLES_KEPT, after_samples, in_voice
-from voice_learner.core.learning import consolidate, learn_from_texts
+from voice_learner.core.learning import consolidate, learn_from_texts, recount
 from voice_learner.core.pairs import Pair
 from voice_learner.core.voice import Voice
 from voice_learner.core.writing import WritingError
@@ -44,8 +44,10 @@ class Built:
     `questioned` counts the pairs set aside behind a question the learner asked, about an edit that
     breaks a rule, which count toward nothing until it's answered; nothing answers it here. The
     voice `eval/run_past_edits.py` builds has the question off, and sets none aside.
-    `candidates` counts the patterns still waiting after the consolidation, `problems` says why a
-    candidate was skipped, the gate's model failing among them, and `usage` is the gate's.
+    `candidates` counts the patterns still waiting after the consolidation, the preferences that are
+    ready among them. `problems` says why a candidate was skipped, the gate's model failing among
+    them, and `uncounted` what went wrong while the edits were read and counted. `usage` is the
+    gate's and the reading's.
     """
 
     learned: int
@@ -55,6 +57,7 @@ class Built:
     usage: Usage
     problems: tuple[str, ...] = ()
     questioned: int = 0
+    uncounted: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,7 +114,9 @@ def build(store: VoiceStore, pairs: Iterable[Pair], model: Model | None, *, now:
     """Learn the pairs into the voice, oldest first and each at its own time, then consolidate.
 
     A learn that fails raises its `LearningError`; so does a consolidation that can't read or save
-    the voice. The gate's model failing skips the candidate, and is reported as a problem.
+    the voice. The gate's model failing skips the candidate, and is reported as a problem. The pairs
+    are learned with no model; a voice that infers has the model read what they show before it
+    consolidates.
     """
     learned = 0
     questioned: set[str] = set()
@@ -121,15 +126,23 @@ def build(store: VoiceStore, pairs: Iterable[Pair], model: Model | None, *, now:
         )
         learned += done.added
         questioned.update(key for question in done.questions for key in question.pairs)
+    usage = Usage()
+    uncounted: list[str | None] = []
+    if model is not None and store.load().settings.inferences:
+        counted = recount(store, now=now, model=model)
+        usage = counted.usage
+        uncounted.append(counted.skipped)
     consolidated = consolidate(store, now=now, model=model)
+    uncounted.append(consolidated.uncounted)
     return Built(
         learned,
         tuple(graduate.phrase for graduate in consolidated.graduated),
         tuple(graduate.phrase for graduate in consolidated.vetoed),
-        len(consolidated.candidates),
-        consolidated.usage,
+        len(consolidated.candidates) + len(consolidated.preferences),
+        usage + consolidated.usage,
         tuple(f"{phrase}: {why}" for phrase, why in consolidated.skipped),
         len(questioned),
+        tuple(dict.fromkeys(problem for problem in uncounted if problem)),
     )
 
 

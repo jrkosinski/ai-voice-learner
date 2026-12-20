@@ -10,6 +10,7 @@ from voice_learner.core.voice import Voice
 from voice_learner.ports.graduations import GraduationLog
 from voice_learner.ports.judgments import JudgmentLog
 from voice_learner.ports.pairs import PairLog
+from voice_learner.ports.preferences import PreferenceLog
 from voice_learner.ports.questions import QuestionLog
 
 
@@ -36,12 +37,21 @@ class VoiceStore(Protocol):
         """The model's verdicts on the voice's texts, for the rules code can't check."""
         ...
 
+    @property
+    def preferences(self) -> PreferenceLog:
+        """What the model said the voice's edits given no reason show."""
+        ...
+
     def load(self) -> Voice:
         """Read the voice: settings, rules, essence and illustrative pairs."""
         ...
 
     def samples(self) -> list[Sample]:
         """The person's own writing, each sample with its name, in a fixed order."""
+        ...
+
+    def check_rules(self) -> None:
+        """Refuse, with a `ReadOnlyError`, rules the system can't write."""
         ...
 
     def save_rules(self, rules: Document[RuleData]) -> Document[RuleData]:

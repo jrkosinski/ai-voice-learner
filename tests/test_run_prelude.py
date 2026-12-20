@@ -478,7 +478,7 @@ def test_a_learning_run_keeps_a_voice_per_user_and_learns_their_edits(tmp_path: 
         rows=rows,
     )
     assert code == 0
-    assert "| Switched off | ask_broken_rules, judgments |" in summary.read_text()
+    assert "| Switched off | ask_broken_rules, judgments, inferences |" in summary.read_text()
     folders = sorted(path.parent for path in voices.rglob("voice.toml"))
     assert len(folders) == 5
     names = set()

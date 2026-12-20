@@ -51,6 +51,7 @@ from voice_learner.core import checks, learning, writing
 from voice_learner.core.documents import Evidence, VoiceFormatError
 from voice_learner.core.graduation import Graduation
 from voice_learner.core.pairs import Reason
+from voice_learner.core.preferences import Preference
 from voice_learner.core.questions import Answer, Question
 from voice_learner.core.swaps import Candidate
 from voice_learner.core.voice import Settings, Voice
@@ -65,7 +66,8 @@ INSTRUCTIONS = (
     "voice; both keep a baseline of what was written, so the person's edits can be learned from "
     "later with `learn`. `check` finds where a text breaks the voice's rules without changing it. "
     "`voice` shows the voice's layers and the questions waiting for the person's answer, which "
-    "`answer` takes; `consolidate` turns the phrases the person keeps taking out into rules. "
+    "`answer` takes; `consolidate` turns the phrases the person keeps taking out, and the "
+    "preferences their edits keep showing, into rules. "
     "Documents are named by their path inside the workspace."
 )
 BACKENDS: dict[str, Callable[[Settings], Model]] = {
@@ -160,12 +162,32 @@ class Asked:
 
 @dataclass(frozen=True)
 class Phrase:
-    """A phrase the voice could ban, or has: how many learns took it out, and what replaced it."""
+    """A phrase the voice could ban, or has: how many learns took it out, and what replaced it.
+
+    With `preference`, it's the title of a preference, and `taken_out` how many learns showed it;
+    `conflict` is the rule of the voice it was vetoed for contradicting, which the person may want
+    to change or take out.
+    """
 
     phrase: str
     taken_out: int
     alternatives: tuple[str, ...]
     rule: str | None
+    preference: bool = False
+    conflict: str | None = None
+
+
+@dataclass(frozen=True)
+class PreferenceView:
+    """A preference the edits given no reason show: what it says, and in how many learns.
+
+    `against` is how many learns went against it.
+    """
+
+    title: str
+    rule: str
+    shown: int
+    against: int
 
 
 @dataclass(frozen=True)
@@ -173,7 +195,8 @@ class ConsolidateReport:
     """What a consolidation did: graduated, vetoed, found taken out, skipped, and what's open.
 
     `pinned` names the rules the person edited since the system last saved them, pinned now, and
-    `pinned_claims` the claims of the essence.
+    `pinned_claims` the claims of the essence. `preferences` are those shown often enough to become
+    rules, and `unread` how many edits given no reason wait for a learn to read them.
     """
 
     graduated: tuple[Phrase, ...]
@@ -186,6 +209,8 @@ class ConsolidateReport:
     judged: int
     waiting: int
     candidates: tuple[Phrase, ...]
+    preferences: tuple[PreferenceView, ...]
+    unread: int
     usage: Usage
 
 
@@ -201,6 +226,9 @@ class LearnReport:
     claims of the essence. `unchecked` and `uncounted` say why the edits weren't checked against the
     rules or the evidence counted, when they couldn't be. `judged` is how many edits and paragraphs
     the model judged against the rules code can't check, and `waiting` how many still wait.
+    `inferred` are the preferences the model read in edits given no reason this time, with their
+    counts, `preferences` those shown often enough to become rules, and `unread` how many edits
+    still wait to be read.
     `consolidated` is what the consolidation after the learn did, with the voice's graduation
     automatic.
     """
@@ -219,6 +247,9 @@ class LearnReport:
     uncounted: str | None
     judged: int
     waiting: int
+    inferred: tuple[PreferenceView, ...]
+    preferences: tuple[PreferenceView, ...]
+    unread: int
     consolidated: ConsolidateReport | None
     unconsolidated: str | None
     usage: Usage
@@ -231,7 +262,8 @@ class AnswerReport:
     `read_as` is None when the model didn't read the answer: tags alone, or no model. `judged` and
     `waiting` are the edits and paragraphs the model judged in the recount, and those still waiting.
     `pinned` names the rules the person edited since the system last saved them, pinned now, and
-    `pinned_claims` the claims of the essence.
+    `pinned_claims` the claims of the essence. `inferred`, `preferences` and `unread` are as a
+    learn has them.
     """
 
     question: str
@@ -245,6 +277,9 @@ class AnswerReport:
     uncounted: str | None
     judged: int
     waiting: int
+    inferred: tuple[PreferenceView, ...]
+    preferences: tuple[PreferenceView, ...]
+    unread: int
     usage: Usage
 
 
@@ -272,7 +307,9 @@ class VoiceReport:
 
     `voices` names every voice the server has. `pairs` is how many edits the record holds (layer
     1), `rules` the rules (layer 2) and `essence` the claims (layer 3); `examples` says whether the
-    voice has illustrative pairs.
+    voice has illustrative pairs. `preferences` are those the edits given no reason have shown, with
+    their counts, rules now or not, and `uncounted` why they aren't listed, when their record can't
+    be read.
     """
 
     name: str
@@ -283,6 +320,8 @@ class VoiceReport:
     examples: bool
     pairs: int
     questions: tuple[Asked, ...]
+    preferences: tuple[PreferenceView, ...]
+    uncounted: str | None
 
 
 def _places(findings: Iterable[checks.Finding]) -> tuple[Place, ...]:
@@ -297,7 +336,14 @@ def _phrases(candidates: Iterable[Candidate]) -> tuple[Phrase, ...]:
 
 
 def _graduates(records: Iterable[Graduation]) -> tuple[Phrase, ...]:
-    return tuple(Phrase(g.phrase, g.taken_out, g.alternatives, g.rule) for g in records)
+    return tuple(
+        Phrase(g.phrase, g.taken_out, g.alternatives, g.rule, g.preference, g.conflict)
+        for g in records
+    )
+
+
+def _preferences(preferences: Iterable[Preference]) -> tuple[PreferenceView, ...]:
+    return tuple(PreferenceView(p.title, p.rule, p.shown, p.against) for p in preferences)
 
 
 def _asked(questions: Iterable[Question]) -> tuple[Asked, ...]:
@@ -327,6 +373,8 @@ def _consolidated(done: learning.Consolidated) -> ConsolidateReport:
         done.judged,
         done.waiting,
         _phrases(done.candidates),
+        _preferences(done.preferences),
+        done.unread,
         done.usage,
     )
 
@@ -347,6 +395,9 @@ def _learned(learned: learning.Learned) -> LearnReport:
         learned.uncounted,
         learned.judged,
         learned.waiting,
+        _preferences(learned.inferred),
+        _preferences(learned.preferences),
+        learned.unread,
         _consolidated(learned.consolidated) if learned.consolidated is not None else None,
         learned.unconsolidated,
         learned.usage,
@@ -459,7 +510,8 @@ def build(serving: Serving) -> MCPServer:
         Without `before`, the edits are those made since the server wrote the document. With
         `before`, the path inside the workspace of an earlier version, the edits are from that
         version to the document, made anywhere. A reason says why, in words, as tags, or both; the
-        tags `this-once` and `fact` mark a one-off that teaches nothing. With the voice's graduation
+        tags `this-once` and `fact` mark a one-off that teaches nothing. Without a reason, the model
+        reads the edits for the preferences they show. With the voice's graduation
         automatic, the learn consolidates after recording.
         """
         kept = store()
@@ -517,17 +569,21 @@ def build(serving: Serving) -> MCPServer:
             answered.uncounted,
             answered.judged,
             answered.waiting,
+            _preferences(answered.inferred),
+            _preferences(answered.preferences),
+            answered.unread,
             answered.usage,
         )
 
     @server.tool()
     @_refusing
     def consolidate() -> ConsolidateReport:
-        """Graduate the phrases the person keeps taking out of drafts into the voice's rules.
+        """Graduate what the person keeps doing to drafts into the voice's rules.
 
-        Each candidate goes through the replay gate first, which rewrites past edits with the rule
-        and vetoes a rule that moves them further from what the person wrote. Needed when the
-        voice's graduation is manual; with it automatic, every learn does this.
+        That's the phrases they keep taking out, and the preferences their edits with no reason keep
+        showing. Each candidate goes through the replay gate first, which rewrites past edits with
+        the rule and vetoes a rule that moves them further from what the person wrote. Needed when
+        the voice's graduation is manual; with it automatic, every learn does this.
         """
         kept = store()
         done = learning.consolidate(kept, now=serving.now(), model=model_later(kept))
@@ -552,6 +608,12 @@ def build(serving: Serving) -> MCPServer:
         entries = kept.questions.read()
         answered = {entry.question for entry in entries if isinstance(entry, Answer)}
         waiting = [e for e in entries if isinstance(e, Question) and e.id not in answered]
+        shown: list[Preference] = []
+        uncounted = None
+        try:
+            shown = learning.preferences_on_record(kept)
+        except learning.LearningError as error:
+            uncounted = str(error)
         return VoiceReport(
             loaded.settings.name if name is None else name,
             tuple(serving.voices),
@@ -564,6 +626,8 @@ def build(serving: Serving) -> MCPServer:
             bool(loaded.examples.strip()),
             len(kept.pairs.read()),
             _asked(waiting),
+            _preferences(shown),
+            uncounted,
         )
 
     return server

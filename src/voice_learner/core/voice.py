@@ -15,6 +15,7 @@ from voice_learner.core.documents import ClaimData, Document, RuleData, VoiceFor
 GRADUATE_AFTER = 3
 REPLAYS = 4
 JUDGMENTS = 20
+INFERENCES = 5
 GRADUATIONS = ("manual", "automatic")
 
 
@@ -23,9 +24,10 @@ class Settings:
     """A voice's settings, from `voice.toml`.
 
     `graduate_after` is how often a pattern has to show before it's a candidate rule: for a word
-    swapped or cut, in that many separate learns, net of the learns that put it back. `model` and
-    `effort` choose the model that drafts in this voice and how hard it thinks; left out, the model
-    adapter's defaults apply. Which models and efforts exist is the adapter's to check.
+    swapped or cut, in that many separate learns, net of the learns that put it back, and for a
+    preference, the same, net of the learns that go against it. `model` and `effort` choose the
+    model that drafts in this voice and how hard it thinks; left out, the model adapter's defaults
+    apply. Which models and efforts exist is the adapter's to check.
 
     `cut_pass` switches the second pass after every draft or rewrite, the one that only cuts.
     `read_reasons` switches the model's reading of the words in a reason; with it off, words are
@@ -35,9 +37,11 @@ class Settings:
     switches the candidates from the words swapped and cut; with it off, no phrase is one.
     `graduation` says when candidates graduate into the rules: `manual`, when asked, or `automatic`,
     after every learn. `replays` is how many past edits the replay gate rewrites for each candidate;
-    0 switches the gate off. `judgments` is how many edits and paragraphs a recount asks the model
-    to judge against the rules code can't check; 0 switches the judging off. Every mechanism has a
-    switch, for the ablation that measures what each one adds.
+    0 switches the gate off. `inferences` is how many calls a recount makes to read what edits given
+    no reason show about the person's preferences; 0 switches that off. `judgments` is how many
+    edits and paragraphs a recount asks the model to judge against the rules code can't check; 0
+    switches the judging off. Every mechanism has a switch, for the ablation that measures what each
+    one adds.
     """
 
     name: str
@@ -52,6 +56,7 @@ class Settings:
     graduation: str = "manual"
     replays: int = REPLAYS
     judgments: int = JUDGMENTS
+    inferences: int = INFERENCES
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +103,7 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
             "graduation",
             "replays",
             "judgments",
+            "inferences",
         },
     )
     graduate_after = learning.get("graduate_after", GRADUATE_AFTER)
@@ -121,6 +127,9 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
     judgments = learning.get("judgments", JUDGMENTS)
     if type(judgments) is not int or judgments < 0:
         raise VoiceFormatError("judgments must be a whole number, 0 or more")
+    inferences = learning.get("inferences", INFERENCES)
+    if type(inferences) is not int or inferences < 0:
+        raise VoiceFormatError("inferences must be a whole number, 0 or more")
     return Settings(
         name=name,
         graduate_after=graduate_after,
@@ -134,6 +143,7 @@ def parse_settings(text: str, *, default_name: str) -> Settings:
         graduation=graduation,
         replays=replays,
         judgments=judgments,
+        inferences=inferences,
     )
 
 
