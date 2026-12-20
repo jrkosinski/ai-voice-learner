@@ -29,7 +29,7 @@ from datetime import datetime
 from voice_eval.prelude.cost import edit_cost
 from voice_eval.prelude.run import STOP_AFTER
 from voice_eval.rewrites import SAMPLES_KEPT, after_samples, in_voice
-from voice_learner.core.learning import consolidate, learn_from_texts
+from voice_learner.core.learning import consolidate, learn_from_texts, recount
 from voice_learner.core.pairs import Pair
 from voice_learner.core.voice import Voice
 from voice_learner.core.writing import WritingError
@@ -111,7 +111,9 @@ def build(store: VoiceStore, pairs: Iterable[Pair], model: Model | None, *, now:
     """Learn the pairs into the voice, oldest first and each at its own time, then consolidate.
 
     A learn that fails raises its `LearningError`; so does a consolidation that can't read or save
-    the voice. The gate's model failing skips the candidate, and is reported as a problem.
+    the voice. The gate's model failing skips the candidate, and is reported as a problem. The pairs
+    are learned with no model; a voice that infers has the model read what they show before it
+    consolidates.
     """
     learned = 0
     questioned: set[str] = set()
@@ -121,14 +123,20 @@ def build(store: VoiceStore, pairs: Iterable[Pair], model: Model | None, *, now:
         )
         learned += done.added
         questioned.update(key for question in done.questions for key in question.pairs)
+    usage = Usage()
+    problems: list[str] = []
+    if model is not None and store.load().settings.inferences:
+        counted = recount(store, now=now, model=model)
+        usage = counted.usage
+        problems += [counted.skipped] if counted.skipped else []
     consolidated = consolidate(store, now=now, model=model)
     return Built(
         learned,
         tuple(graduate.phrase for graduate in consolidated.graduated),
         tuple(graduate.phrase for graduate in consolidated.vetoed),
         len(consolidated.candidates),
-        consolidated.usage,
-        tuple(f"{phrase}: {why}" for phrase, why in consolidated.skipped),
+        usage + consolidated.usage,
+        (*problems, *(f"{phrase}: {why}" for phrase, why in consolidated.skipped)),
         len(questioned),
     )
 

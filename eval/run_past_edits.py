@@ -4,12 +4,13 @@
 
 The set is the one `eval/mine_edits.py` writes: `train.jsonl`, the edits mined from a repo's
 history, and `test.jsonl`, the curated pairs held out. The voice starts from the rules of the folder
-`--rules` names, with the set's training pairs learned in and consolidated once, by hand, when
-every pair is in; the model judges nothing in it: the run pays for the replay gate and the rewrites
-alone. An edit that breaks one of the rules asks no question, which nothing in the run would
-answer, whatever the rules' settings say. Each held-out pair is then
-scored cold, in that voice and after samples of the writer's own revisions; `eval/README.md` says
-what each number means and what the measure leaves out.
+`--rules` names, with the set's training pairs learned in and consolidated once, by hand, when every
+pair is in; the model judges nothing in it: the run pays for the replay gate and the rewrites alone.
+`--inferences N` has it read what the edits given no reason show too, in up to N calls, and
+graduates the preferences they keep showing; without it that's off. An edit that breaks one of the
+rules asks no question, which nothing in the run would answer, whatever the rules' settings say.
+Each held-out pair is then scored cold, in that voice and after samples of the writer's own
+revisions; `eval/README.md` says what each number means and what the measure leaves out.
 
 The run goes in `--out`, by default a folder named for the time under the set's `runs/`, and never
 inside a git repo: `voice/`, the voice as built, `trials.jsonl`, one line per held-out pair the
@@ -74,6 +75,13 @@ def main(argv: list[str], *, voice_model: Callable[[Settings], Model] | None = N
         default=DEFAULT_BACKEND,
         help="Claude through Claude Code on the subscription, or on an API key (subscription)",
     )
+    parser.add_argument(
+        "--inferences",
+        type=int,
+        default=0,
+        metavar="N",
+        help="read what the edits show in up to N calls; 0, the default, switches it off",
+    )
     parser.add_argument("--summary", type=Path, help="a file to add the summary to, as Markdown")
     args = parser.parse_args(argv)
     voice_model = voice_model or BACKENDS[args.backend].for_voice
@@ -90,13 +98,18 @@ def main(argv: list[str], *, voice_model: Callable[[Settings], Model] | None = N
         rules = VoiceFolder(args.rules).load()
         train = JsonlPairLog(folder / TRAIN).read()
         test = JsonlPairLog(folder / TEST).read()
-        # The rules folder's settings, every switch with them but three the build sets. It
+        # The rules folder's settings, every switch with them but those the build sets. It
         # consolidates once, with the model, when every pair is in: a voice set to graduate after
         # each learn would do it with no model and so without the gate. The model judges nothing.
         # Nothing in the run answers a question, and an edit that breaks a rule would wait behind
         # one for good: the question is off (decision 0026).
         settings = replace(
-            rules.settings, name=NAME, ask_broken_rules=False, graduation="manual", judgments=0
+            rules.settings,
+            name=NAME,
+            ask_broken_rules=False,
+            graduation="manual",
+            judgments=0,
+            inferences=args.inferences,
         )
         model = voice_model(settings)
         store = _voice(args.rules, out / "voice", settings)

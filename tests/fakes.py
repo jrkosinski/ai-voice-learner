@@ -21,11 +21,13 @@ from voice_learner.core.evidence import Sample
 from voice_learner.core.graduation import Graduation
 from voice_learner.core.judging import Judgment
 from voice_learner.core.pairs import Pair
+from voice_learner.core.preferences import Inference
 from voice_learner.core.questions import Answer, Question
 from voice_learner.core.voice import Settings, Voice
 from voice_learner.core.writing import WritingError
 from voice_learner.ports.model import Completion, Usage
 
+NO_PREFERENCES = '{"preferences": []}'
 TITLES = re.compile(r"^- (.+)$", re.MULTILINE)
 
 
@@ -33,8 +35,10 @@ def verdicts(prompt: str, breaks: Callable[[str, str], bool] | bool = False) -> 
     """A model's answer to a judging prompt: for each rule asked, whether each text breaks it.
 
     `breaks` is one verdict for everything, or a function of the text's tag (`before`, `after` or
-    `text`) and the rule's title.
+    `text`) and the rule's title. Asked what edits show instead, the answer is no preference.
     """
+    if '"preferences"' in prompt:
+        return NO_PREFERENCES
     titles = TITLES.findall(prompt.rsplit("with these titles:", 1)[-1])
     said = breaks if callable(breaks) else (lambda _tag, _title: breaks)
     if "<before>" in prompt:
@@ -183,6 +187,7 @@ class FakeVoiceStore:
     questions: MemoryLog[Question | Answer] = field(default_factory=MemoryLog)
     graduations: MemoryLog[Graduation] = field(default_factory=MemoryLog)
     judgments: MemoryLog[Judgment] = field(default_factory=MemoryLog)
+    preferences: MemoryLog[Inference] = field(default_factory=MemoryLog)
     saved: list[str] = field(default_factory=list)
     fail_save: Exception | None = None
     writing: list[Sample] = field(default_factory=list)

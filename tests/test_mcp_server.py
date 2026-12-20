@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tomllib
@@ -45,7 +46,7 @@ def anyio_backend() -> str:
 
 
 def settings(**values: Any) -> Settings:
-    return Settings(name="mine", read_reasons=False, **values)
+    return Settings(name="mine", read_reasons=False, **{"inferences": 0, **values})
 
 
 def store(rules: str = RULES, **values: Any) -> FakeVoiceStore:
@@ -334,7 +335,13 @@ async def test_learn_reports_the_phrases_the_voice_could_ban() -> None:
     )
     _, report, _ = await served.call("learn", document="new.md", before="old.md")
     assert report["candidates"] == [
-        {"phrase": "utilize", "taken_out": 3, "alternatives": ["use"], "rule": None}
+        {
+            "phrase": "utilize",
+            "taken_out": 3,
+            "alternatives": ["use"],
+            "rule": None,
+            "preference": False,
+        }
     ]
 
 
@@ -353,6 +360,7 @@ async def test_learn_and_answer_report_the_graduates_found_taken_out() -> None:
             "taken_out": 1,
             "alternatives": ["use"],
             "rule": "Learned Word Choices",
+            "preference": False,
         }
     ]
     assert [g.outcome for g in served.store.graduations.items] == [
@@ -469,6 +477,7 @@ async def test_consolidate_graduates_the_candidates_and_reports_them() -> None:
             "taken_out": 3,
             "alternatives": ["use"],
             "rule": "Learned Word Choices",
+            "preference": False,
         }
     ]
     assert (report["vetoed"], report["removed"], report["skipped"], report["candidates"]) == (
@@ -537,6 +546,7 @@ async def test_voice_shows_each_layer_and_the_open_questions() -> None:
             "graduation": "manual",
             "replays": 4,
             "judgments": 20,
+            "inferences": 0,
         },
         "rules": [
             {
@@ -550,7 +560,35 @@ async def test_voice_shows_each_layer_and_the_open_questions() -> None:
         "examples": False,
         "pairs": 1,
         "questions": [{"id": asked.id, "text": "Was that this once?", "rule": "Banned Words"}],
+        "preferences": [],
     }
+
+
+@pytest.mark.anyio
+async def test_learn_consolidate_and_voice_report_the_preferences_edits_show() -> None:
+    rule = {"title": "Lead With the Point", "rule": "Put the conclusion first."}
+    said = json.dumps({"preferences": [{"recorded": None, **rule, "edits": [1]}]})
+    served = Served(
+        answers=[said],
+        voices={"mine": store("", inferences=5, graduate_after=1, replays=0, judgments=0)},
+        files={"a.md": "Because of the rain, we wait.\n", "b.md": "We wait because of the rain.\n"},
+    )
+    shown = {**rule, "shown": 1, "against": 0}
+    _, learned, _ = await served.call("learn", document="b.md", before="a.md")
+    assert (learned["inferred"], learned["preferences"], learned["unread"]) == ([shown], [shown], 0)
+    _, report, _ = await served.call("voice")
+    assert report["preferences"] == [shown]
+    _, done, _ = await served.call("consolidate")
+    assert done["graduated"] == [
+        {
+            "phrase": rule["title"],
+            "taken_out": 1,
+            "alternatives": [],
+            "rule": rule["title"],
+            "preference": True,
+        }
+    ]
+    assert (done["preferences"], done["unread"]) == ([], 0)
 
 
 @pytest.mark.anyio

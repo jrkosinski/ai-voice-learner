@@ -58,7 +58,7 @@ def test_building_learns_the_pairs_oldest_first_and_consolidates_once() -> None:
 
 
 def test_building_runs_the_gate_with_the_model_and_counts_what_it_used() -> None:
-    store = FakeVoiceStore(voice=voice_of(BANNED))
+    store = FakeVoiceStore(voice=voice_of(BANNED, settings=Settings(name="mine", inferences=0)))
     model = Echo()
     built = build(store, habit(), model=model, now=WHEN + timedelta(days=1))
     assert built.graduated == ("utilize",)
@@ -84,7 +84,7 @@ def test_a_pair_the_voice_holds_already_isnt_counted_as_learned() -> None:
 
 
 def test_a_consolidation_that_fails_is_a_problem_not_a_crash() -> None:
-    store = FakeVoiceStore(voice=voice_of(BANNED))
+    store = FakeVoiceStore(voice=voice_of(BANNED, settings=Settings(name="mine", inferences=0)))
 
     class Refusing(Echo):
         def complete(self, **_request: str) -> Completion:
@@ -232,3 +232,21 @@ def test_a_pair_set_aside_behind_a_question_is_counted_as_waiting() -> None:
     built = build(store, pairs, None, now=WHEN + timedelta(days=1))
     assert (built.learned, built.questioned) == (2, 1)
     assert "2 pairs learned, 1 waiting on a question" in describe(built)
+
+
+def test_a_voice_that_infers_has_its_edits_read_before_it_consolidates() -> None:
+    class Reading(Echo):
+        def complete(self, *, system: str, prompt: str) -> Completion:
+            """Find one preference in whatever edits are shown."""
+            if '"preferences"' not in prompt:
+                return super().complete(system=system, prompt=prompt)
+            found = (
+                {"recorded": "P1"} if "P1. Short" in prompt else {"title": "Short", "rule": "Cut."}
+            )
+            text = json.dumps({"preferences": [{**found, "edits": [1]}]})
+            return Completion(text, Usage(output_tokens=1), self.name)
+
+    settings = Settings(name="mine", inferences=3, replays=0, judgments=0, count_swaps=False)
+    store = FakeVoiceStore(voice=voice_of("", settings=settings))
+    built = build(store, habit(), model=Reading(), now=WHEN + timedelta(days=1))
+    assert (built.graduated, built.usage.output_tokens, built.problems) == (("Short",), 3, ())

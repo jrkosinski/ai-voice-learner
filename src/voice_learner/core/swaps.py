@@ -172,31 +172,28 @@ class _Tally:
 
 def _tally(pairs: Iterable[Pair]) -> _Tally:
     """The learns, and what each phrase was taken out for, in how many, as first written."""
-    learns: dict[tuple[object, ...], _Learn] = {}
-    seen: set[tuple[str, str]] = set()
+    learns: list[_Learn] = []
     written_as: dict[str, str] = {}
-    for pair in sorted(pairs, key=_order):
-        if not pair.after or (pair.before, pair.after) in seen:
-            continue
-        seen.add((pair.before, pair.after))
-        key = (pair.recorded_at, pair.channel, pair.reason, *sorted(pair.context.items()))
-        learn = learns.setdefault(key, _Learn())
-        if not pair.before:
-            learn.written.append(_words(pair.after.split()))
-            continue
-        for run in runs(pair.before, pair.after, words=True):
-            if run.after:
-                learn.written.append(_words(run.after))
-            old, new = _phrase(run.before), _phrase(run.after)
-            if run.fact or len(run.before) > LONGEST or len(run.after) > LONGEST:
+    for pairs_of in by_learn(pair for pair in pairs if pair.after):
+        learn = _Learn()
+        learns.append(learn)
+        for pair in pairs_of:
+            if not pair.before:
+                learn.written.append(_words(pair.after.split()))
                 continue
-            if old and old != new and not set(old.split()) <= COMMON:
-                learn.taken.setdefault(old, set()).add(new)
-                written_as.setdefault(old, " ".join(run.before))
+            for run in runs(pair.before, pair.after, words=True):
+                if run.after:
+                    learn.written.append(_words(run.after))
+                old, new = _phrase(run.before), _phrase(run.after)
+                if run.fact or len(run.before) > LONGEST or len(run.after) > LONGEST:
+                    continue
+                if old and old != new and not set(old.split()) <= COMMON:
+                    learn.taken.setdefault(old, set()).add(new)
+                    written_as.setdefault(old, " ".join(run.before))
     taken: Counter[str] = Counter()
     swapped: dict[str, Counter[str]] = {}
     cut: Counter[str] = Counter()
-    for learn in learns.values():
+    for learn in learns:
         for old, news in learn.taken.items():
             taken[old] += 1
             for new in news:
@@ -204,7 +201,23 @@ def _tally(pairs: Iterable[Pair]) -> _Tally:
                     swapped.setdefault(old, Counter())[new] += 1
                 else:
                     cut[old] += 1
-    return _Tally(list(learns.values()), taken, swapped, cut, written_as)
+    return _Tally(learns, taken, swapped, cut, written_as)
+
+
+def by_learn(pairs: Iterable[Pair]) -> list[list[Pair]]:
+    """The pairs a learn at a time, the earliest learn first.
+
+    A learn is the pairs recorded at one time, through one channel, with one context and one
+    reason. One edit, the same text before and after, is in the earliest learn that holds it alone.
+    """
+    learns: dict[tuple[object, ...], list[Pair]] = {}
+    seen: set[tuple[str, str]] = set()
+    for pair in sorted(pairs, key=_order):
+        if (pair.before, pair.after) not in seen:
+            seen.add((pair.before, pair.after))
+            key = (pair.recorded_at, pair.channel, pair.reason, *sorted(pair.context.items()))
+            learns.setdefault(key, []).append(pair)
+    return list(learns.values())
 
 
 def _order(pair: Pair) -> tuple[datetime, str, str, str]:

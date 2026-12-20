@@ -120,6 +120,7 @@ A voice is a folder of files a person can read and edit:
 - `questions.jsonl`: the questions the learner asked about edits, and their answers
 - `graduations.jsonl`: what became of each candidate to ban: graduated, vetoed, or taken out
 - `judgments.jsonl`: the model's verdicts on the record's texts, for the rules code can't check
+- `preferences.jsonl`: what the model said the edits given no reason show about how the person writes
 - `samples/`: the person's own writing, Markdown (`.md`, `.markdown`) or text (`.txt`) files, if
   they supply any
 - `voice.toml`: settings, a switch for each mechanism among them
@@ -128,10 +129,10 @@ A voice is a folder of files a person can read and edit:
 Every file is optional. The Markdown files are the source of truth, and the system writes into them
 in two places only. One is a fenced `voice` block under a section, holding TOML with its data about
 that rule or claim (pinned, what it bans, the evidence for and against). The other is a new rule at
-the end of `WritingStyle.md`, when a reason states one. Saving rewrites that block in a fixed form,
-comments in it gone, and leaves every other byte alone, and it refuses if the file changed since it
-was read; an edit a person made in the meantime wins. A read-only file is left
-alone. `docs/decisions/0006` says why.
+the end of `WritingStyle.md`, when a reason states one or the edits have shown it often enough.
+Saving rewrites that block in a fixed form, comments in it gone, and leaves every other byte alone,
+and it refuses if the file changed since it was read; an edit a person made in the meantime wins. A
+read-only file is left alone. `docs/decisions/0006` says why.
 
 The person can edit the rules and the essence too, and the system tells their edits from its own
 by the copy in `.written/`. Before it saves either document, each section that differs from the
@@ -351,6 +352,25 @@ none of them: graduating them is consolidation's job. `count_swaps = false` unde
 switches the candidates off: no phrase is offered, and none graduates. The words are still tallied,
 for the graduates a person takes out of the rules. `docs/decisions/0019` says why.
 
+## Preferences
+
+An edit given no reason still shows something. The recount after a learn puts each one to the model,
+a learn's edits in one call, and asks what preferences for writing they show: something that would
+hold in the person's next text, on another subject. A fact put right, one word swapped for another
+(code counts those) and what the rules say already are left out, and most edits show few
+preferences or none. An edit a question was asked about isn't read; the answer is its reason.
+
+The same habit comes back in other words each time, and matching the wording would never count it
+twice. The model sees the preferences on record beside the edits, and names the one an edit shows
+again, or goes against. What it said is kept in `preferences.jsonl`, and an edit is read once. A
+preference counts once a learn, less the learns that go against it. One that reaches the voice's
+`graduate_after` is ready to become a rule, and a learn, an answer and `recount` report it beside
+those just read. The MCP server's `voice` lists them all, with their counts.
+
+`inferences` under `[learning]` in `voice.toml` is how many calls one recount makes, the newest
+learns first; the rest wait for the next, and 0 switches it off, the asking, the counting and the
+graduating alike. `docs/decisions/0028` says why.
+
 ## Graduation
 
 `consolidate` graduates candidates into `WritingStyle.md`. A new word goes into one rule at the end,
@@ -366,6 +386,13 @@ alternatives to a ban, the fix with them is held against the fix with the ban as
 held against what the person wrote, in words changed. The gate only vetoes: a candidate is blocked
 when its fixes sit further from the person's text by more than half a word an edit, on average.
 With the cut pass off, nothing enforces a ban in drafts, and candidates graduate without the gate.
+
+A preference that's ready graduates as a rule of its own at the end of `WritingStyle.md`, with the
+model's title and statement and the date. Its gate replays the edits that showed it: each before is
+rewritten in the voice, then changed only where it breaks the new rule, and the two are held against
+what the person wrote as a word's are. The gate runs with the cut pass off too, since a drafter
+reads a prose rule. An edit read as a paragraph cut and another added can't be replayed, and a
+preference shown only by those graduates without the gate.
 
 Every graduation and veto is recorded in `graduations.jsonl`, and so is a graduate the person has
 since taken out of the rules, when a learn, an answer, a recount or a consolidation notices it. A
@@ -397,12 +424,12 @@ with it. `docs/decisions/0009` says why.
 
 The verbs are MCP tools, for Claude Code or any other MCP client: `draft`, `rewrite`, `check`,
 `learn` and `voice`, with `answer` for the questions the learner asks and `consolidate` for
-graduating candidates when the voice's graduation is manual. The server runs over stdio. It starts
-with one or more voice folders, the first of them active; `voice` shows the active voice layer by
-layer, with the questions waiting for an answer, and switches to another by name. Documents are
-named by their path inside the workspace folder, and nothing outside it is read or written. The
-model is Claude through Claude Code on your own login, or the API with `--backend api`, built from
-the active voice's settings when a call first asks it.
+graduating candidates, phrases and preferences alike, when the voice's graduation is manual. The
+server runs over stdio. It starts with one or more voice folders, the first of them active; `voice`
+shows the active voice layer by layer, with the questions waiting for an answer, and switches to
+another by name. Documents are named by their path inside the workspace folder, and nothing outside
+it is read or written. The model is Claude through Claude Code on your own login, or the API with
+`--backend api`, built from the active voice's settings when a call first asks it.
 
 ```sh
 uv run voice-learner-mcp --voice examples/voices/default --workspace ~/notes

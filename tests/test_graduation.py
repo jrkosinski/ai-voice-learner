@@ -1,12 +1,13 @@
 """Graduation: candidates checked by the replay gate, written into the rules, and remembered."""
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from fakes import FakeModel, voice_of
-from voice_learner.core.documents import Banned, parse_rules
+from voice_learner.core.documents import Banned, RuleData, parse_rules
 from voice_learner.core.graduation import (
     LEARNED,
     Graduation,
@@ -14,12 +15,16 @@ from voice_learner.core.graduation import (
     Outcome,
     distance,
     gate,
+    gate_preference,
     graduation_from_line,
     graduation_to_line,
     review,
+    review_preferences,
     with_graduated,
+    with_preference,
 )
 from voice_learner.core.pairs import Channel, Pair
+from voice_learner.core.preferences import Preference
 from voice_learner.core.swaps import Candidate
 from voice_learner.ports.model import Completion, ModelUnavailableError, Usage
 
@@ -378,3 +383,140 @@ def test_a_gate_with_nothing_replayed_has_no_distances() -> None:
     assert gated.distances is None
     one = gate(candidate(), voice=voice, rules=rules, pairs=PAST, model=rewriter("use"), replays=1)
     assert one.distances == (0.0, 1.0)
+
+
+# Preferences, graduating as rules of their own.
+
+LEAD = Preference("Lead With the Point", "Put the conclusion first.", 3, 0, ())
+
+
+def edit(text: str, *, day: int = 0, before: str | None = None, after: str | None = None) -> Pair:
+    return Pair(
+        f"Because of {text}, we wait." if before is None else before,
+        f"We wait. The cause is {text}." if after is None else after,
+        Channel.BEFORE_AFTER,
+        WHEN + timedelta(days=day),
+    )
+
+
+def shown_by(*pairs: Pair) -> Preference:
+    return replace(LEAD, pairs=tuple(pair.id for pair in pairs))
+
+
+def learned(outcome: Outcome = Outcome.GRADUATED, **changes: object) -> Graduation:
+    fields: dict[str, object] = {"phrase": LEAD.title, "alternatives": (), "rule": LEAD.title}
+    return record(outcome, **{**fields, "preference": True, **changes})
+
+
+def test_a_preference_goes_in_at_the_end_as_a_rule_with_the_date() -> None:
+    rules, title = with_preference(voice_of(RULES), LEAD, WHEN)
+    section = rules.section(title)
+    assert (title, section.number) == (LEAD.title, 2)
+    assert "Put the conclusion first." in section.text
+    assert "Learned 2026-12-09" in section.text
+    assert section.data == RuleData()
+
+
+def test_a_preference_a_rule_is_titled_after_is_refused() -> None:
+    with pytest.raises(ValueError, match="already"):
+        with_preference(voice_of("## LEAD with the point\n\nYes.\n"), LEAD, WHEN)
+
+
+def test_rules_that_end_in_an_open_code_block_take_no_preference() -> None:
+    with pytest.raises(ValueError, match="code block"):
+        with_preference(voice_of("## One\n\n```\nopen\n"), LEAD, WHEN)
+
+
+def test_the_gate_rewrites_the_edits_that_show_a_preference_and_holds_them_to_it() -> None:
+    one, two, other = edit("rain"), edit("snow", day=1), edit("wind", day=2)
+    model = FakeModel([two.before, two.after, one.before, one.after])
+    gated = gate_preference(
+        shown_by(one, two), voice=voice_of(RULES), pairs=[one, two, other], model=model, replays=4
+    )
+    assert (gated.vetoed, gated.edits, gated.with_rule) == (False, 2, 0.0)
+    assert gated.without > 0
+    assert "Put the conclusion first." not in model.calls[0][1]
+    assert "Put the conclusion first." in model.calls[1][1]
+    assert two.before in model.calls[1][1]
+
+
+def test_the_gate_vetoes_a_preference_that_takes_drafts_further_from_the_person() -> None:
+    one = edit("rain")
+    model = FakeModel([one.after, "Something else entirely."])
+    gated = gate_preference(shown_by(one), voice=voice_of(), pairs=[one], model=model, replays=4)
+    assert gated.vetoed
+
+
+def test_the_gate_replays_no_more_edits_than_its_given_and_none_with_a_side_missing() -> None:
+    pairs = [edit(str(day), day=day) for day in range(3)]
+    pairs += [edit("cut", day=3, after=""), edit("added", day=4, before="")]
+    model = FakeModel(answers=lambda _system, _prompt: "x")
+    gated = gate_preference(shown_by(*pairs), voice=voice_of(), pairs=pairs, model=model, replays=2)
+    assert (gated.edits, len(model.calls)) == (2, 4)
+    assert "Because of 2" in model.calls[0][1]
+
+
+def test_a_preference_shown_only_by_cuts_passes_with_nothing_replayed() -> None:
+    cut = edit("cut", after="")
+    gated = gate_preference(
+        shown_by(cut), voice=voice_of(), pairs=[cut], model=FakeModel(), replays=4
+    )
+    assert (gated.vetoed, gated.distances) == (False, None)
+
+
+def test_a_blank_reply_leaves_the_rewrite_as_it_was() -> None:
+    one = edit("rain")
+    model = FakeModel([one.after, " "])
+    gated = gate_preference(shown_by(one), voice=voice_of(), pairs=[one], model=model, replays=4)
+    assert gated.distances == (0.0, 0.0)
+
+
+def test_a_preference_is_ready_at_the_threshold_net_of_learns_against_it() -> None:
+    rules = parse_rules("")
+    short, split = replace(LEAD, shown=2), replace(LEAD, title="Split", shown=3, against=1)
+    ready, _ = review_preferences([LEAD, short, split], [], rules, threshold=3, now=WHEN)
+    assert ready == [LEAD]
+
+
+def test_a_preference_thats_a_rule_holds_itself_back() -> None:
+    rules = parse_rules(f"## {LEAD.title}\n\nYes.\n")
+    assert review_preferences([LEAD], [learned()], rules, threshold=3, now=WHEN) == ([], [])
+
+
+def test_a_preference_the_person_took_out_is_recorded_and_held_back() -> None:
+    ready, removed = review_preferences(
+        [replace(LEAD, shown=5)],
+        [learned(distances=(1.0, 2.0))],
+        parse_rules(""),
+        threshold=3,
+        now=WHEN,
+    )
+    assert ready == []
+    assert removed == [learned(Outcome.REMOVED, taken_out=5)]
+
+
+@pytest.mark.parametrize("outcome", [Outcome.VETOED, Outcome.REMOVED])
+def test_a_preference_held_back_returns_once_enough_more_learns_show_it(outcome: Outcome) -> None:
+    held, rules = learned(outcome), parse_rules("")
+    five, six = replace(LEAD, shown=5), replace(LEAD, shown=6)
+    assert review_preferences([five], [held], rules, threshold=3, now=WHEN) == ([], [])
+    assert review_preferences([six], [held], rules, threshold=3, now=WHEN) == ([six], [])
+
+
+def test_a_phrase_and_a_preference_by_one_name_dont_hold_each_other_back() -> None:
+    rules = parse_rules("")
+    word = candidate("lead with the point")
+    held = learned(Outcome.VETOED, phrase="lead with the point")
+    assert review([word], [held], rules, counts={}, threshold=3, now=WHEN) == ([word], [])
+    banned = record(Outcome.VETOED, phrase="lead with the point")
+    assert review_preferences([LEAD], [banned], rules, threshold=3, now=WHEN) == ([LEAD], [])
+
+
+def test_a_preferences_graduation_comes_back_from_its_line_and_a_phrases_line_is_as_it_was() -> (
+    None
+):
+    assert graduation_from_line(graduation_to_line(learned())) == learned()
+    assert "preference" not in json.loads(graduation_to_line(record()))
+    line = json.loads(graduation_to_line(learned()))
+    with pytest.raises(GraduationFormatError, match="true or false"):
+        graduation_from_line(json.dumps({**line, "preference": 1}))

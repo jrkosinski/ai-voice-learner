@@ -11,6 +11,7 @@ from pathlib import Path
 from voice_learner.adapters.graduation_file import JsonlGraduationLog
 from voice_learner.adapters.judgment_file import JsonlJudgmentLog
 from voice_learner.adapters.pair_file import JsonlPairLog
+from voice_learner.adapters.preference_file import JsonlPreferenceLog
 from voice_learner.adapters.question_file import JsonlQuestionLog
 from voice_learner.core.documents import (
     ClaimData,
@@ -32,6 +33,7 @@ PAIRS = "pairs.jsonl"
 QUESTIONS = "questions.jsonl"
 GRADUATIONS = "graduations.jsonl"
 JUDGMENTS = "judgments.jsonl"
+PREFERENCES = "preferences.jsonl"
 SAMPLES = "samples"
 WRITTEN = ".written"
 SAMPLE_SUFFIXES = (".md", ".markdown", ".txt")
@@ -60,6 +62,7 @@ class VoiceFolder:
         self._questions = JsonlQuestionLog(path / QUESTIONS)
         self._graduations = JsonlGraduationLog(path / GRADUATIONS)
         self._judgments = JsonlJudgmentLog(path / JUDGMENTS)
+        self._preferences = JsonlPreferenceLog(path / PREFERENCES)
 
     @property
     def pairs(self) -> JsonlPairLog:
@@ -80,6 +83,11 @@ class VoiceFolder:
     def judgments(self) -> JsonlJudgmentLog:
         """The model's verdicts on the voice's texts, in `judgments.jsonl`."""
         return self._judgments
+
+    @property
+    def preferences(self) -> JsonlPreferenceLog:
+        """What the voice's edits given no reason show, in `preferences.jsonl`."""
+        return self._preferences
 
     def load(self) -> Voice:
         """Read the voice, naming the file in any error."""

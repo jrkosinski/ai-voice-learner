@@ -968,7 +968,7 @@ def echo(fix: str = "use") -> FakeModel:
 
 
 def settled(**settings: object) -> FakeVoiceStore:
-    chosen = Settings(name="mine", **settings)  # type: ignore[arg-type]
+    chosen = Settings(name="mine", **{"inferences": 0, **settings})  # type: ignore[arg-type]
     return FakeVoiceStore(voice=Voice(chosen, parse_rules(BANNED), parse_essence(""), ""))
 
 
@@ -1237,7 +1237,7 @@ def test_a_graduations_file_that_cant_be_read_leaves_the_counts_and_candidates()
 
 
 def voice_with(rules: str) -> Voice:
-    return Voice(Settings(name="mine"), parse_rules(rules), parse_essence(""), "")
+    return Voice(Settings(name="mine", inferences=0), parse_rules(rules), parse_essence(""), "")
 
 
 # The model's verdicts on the rules code can't check.
@@ -1287,7 +1287,7 @@ def test_without_a_model_the_edits_wait_and_the_learn_says_how_many() -> None:
 
 
 def test_the_cap_judges_so_many_a_recount_and_the_rest_wait_for_the_next() -> None:
-    settings = Settings(name="mine", judgments=1)
+    settings = Settings(name="mine", inferences=0, judgments=1)
     store = FakeVoiceStore(voice=Voice(settings, parse_rules(PROSE), parse_essence(""), ""))
     model = judging(framing)
     before = "Here is one: we ship.\n\nHere is two: we test.\n"
@@ -1306,7 +1306,7 @@ def test_judgments_at_zero_switches_the_judging_off_asking_and_counting_alike() 
     model = judging(framing)
     learn_from_texts(FRAMED, PLAIN, store=store, now=WHEN, model=model)
     assert prose_evidence(store) == Evidence(supporting=1)
-    off = Settings(name="mine", judgments=0)
+    off = Settings(name="mine", inferences=0, judgments=0)
     store.voice = replace(store.voice, settings=off)
     counted = recount(store, now=LATER, model=model)
     assert (counted.judged, counted.waiting) == (0, 1)
@@ -1392,7 +1392,7 @@ def test_a_learn_in_automatic_graduation_judges_in_both_recounts_and_counts_what
                 raise VoiceFormatError("a voice block is never closed")
             return self.voice
 
-    settings = Settings(name="mine", judgments=1, graduation="automatic", replays=0)
+    settings = Settings(name="mine", inferences=0, judgments=1, graduation="automatic", replays=0)
     before = "Here is one: we ship.\n\nHere is two: we test.\n\nHere is three: we rest.\n"
     after = "We ship.\n\nWe test.\n\nWe rest.\n"
     store = FlakyLoad(voice=Voice(settings, parse_rules(PROSE), parse_essence(""), ""))

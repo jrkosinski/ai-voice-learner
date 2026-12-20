@@ -14,10 +14,17 @@ the candidate is blocked only when the fixed rewrites sit further from the perso
 average, by more than `VETO_MARGIN` words an edit. A gate that demanded proof would block good
 rules on a few edits.
 
+A preference edits with no reason have shown often enough (`voice_learner.core.preferences`)
+graduates as a rule of its own at the end of the rules, prose under its title. Its gate replays the
+edits that show it: each before is rewritten in the voice as it stands, then changed only where it
+breaks the new rule, and the two are held against what the person wrote, as a word's are. What the
+gate compares is again the rule alone.
+
 Every graduation and veto is kept in the voice's record of them, and so is a graduate the person
 has since taken out of the rules, when it's noticed. A word vetoed or taken out is held back until
 it's been taken out in as many more learns as the threshold: the person's removal is a veto that
-more evidence can overturn.
+more evidence can overturn. A preference is held back the same way, until as many more learns show
+it; one whose rule is gone from the rules, or has another title now, was taken out.
 """
 
 from __future__ import annotations
@@ -33,6 +40,7 @@ from typing import Any
 from voice_learner.core.checks import Finding, check
 from voice_learner.core.documents import Banned, Document, RuleData
 from voice_learner.core.pairs import ID_LENGTH, Pair
+from voice_learner.core.preferences import Preference
 from voice_learner.core.swaps import Candidate, bare_words, holds
 from voice_learner.core.voice import Voice
 from voice_learner.core.writing import is_cut, rewrite_prompt, system_prompt, tagged
@@ -48,7 +56,18 @@ LEARNED_TEXT = (
 VETO_MARGIN = 0.5
 FORMAT_VERSION = 1
 FIELDS = frozenset(
-    {"v", "id", "outcome", "phrase", "alternatives", "rule", "taken_out", "at", "distances"}
+    {
+        "v",
+        "id",
+        "outcome",
+        "phrase",
+        "alternatives",
+        "rule",
+        "taken_out",
+        "at",
+        "distances",
+        "preference",
+    }
 )
 
 FIX = """\
@@ -56,6 +75,16 @@ Below is a text, and what plain code found in it that the voice bans. Change onl
 found: put what the voice says instead, or cut it. Leave every other word as it is.
 
 {found}
+
+{text}
+
+Reply with the text alone: no preamble, no notes on it, no code fence around it."""
+
+KEEP = """\
+Below are a rule for the writing and a text. Change only what breaks the rule, the way the rule \
+says. Leave every other word as it is, and a text that keeps the rule already unchanged.
+
+{rule}
 
 {text}
 
@@ -79,7 +108,8 @@ class Graduation:
     """A candidate graduated or vetoed, or a graduate the person took out, and when.
 
     `rule` is the rule it went into; `taken_out` how many learns had taken it out then; and
-    `distances` the gate's mean distances, with the rule and without, when the gate ran.
+    `distances` the gate's mean distances, with the rule and without, when the gate ran. With
+    `preference`, `phrase` is the preference's title, and `taken_out` how many learns had shown it.
     """
 
     outcome: Outcome
@@ -89,6 +119,7 @@ class Graduation:
     taken_out: int
     at: datetime
     distances: tuple[float, float] | None = None
+    preference: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a record that couldn't be read back, and keep the time in UTC."""
@@ -218,11 +249,71 @@ def gate(
     except ModelError as error:
         error.usage = usage + error.usage
         raise
-    if not sample:
+    return _gated(with_rule, without, usage)
+
+
+def with_preference(
+    voice: Voice, preference: Preference, now: datetime
+) -> tuple[Document[RuleData], str]:
+    """The voice's rules with the preference at the end as a rule, and the rule's title.
+
+    Refused, with a ValueError: a title a rule has already, and rules that end inside a code block
+    left open.
+    """
+    title = preference.title
+    if _ruled(voice.rules, title):
+        raise ValueError(f"the voice has a rule titled {title!r} already")
+    if not voice.rules.takes_sections():
+        raise ValueError("WritingStyle.md ends inside a code block left open")
+    body = f"{preference.rule}\n\nLearned {now.date().isoformat()}, from edits given no reason."
+    return voice.rules.with_section(title, body, RuleData()), title
+
+
+def gate_preference(
+    preference: Preference,
+    *,
+    voice: Voice,
+    pairs: Iterable[Pair],
+    model: Model,
+    replays: int,
+) -> Gated:
+    """Rewrite the edits that show the preference, then hold each to it; veto if that hurts.
+
+    `voice` is the voice without the preference. Only edits with text on both sides are replayed,
+    the most recent first. A model that fails raises its error.
+    """
+    showing = set(preference.pairs)
+    sample = [pair for pair in pairs if pair.id in showing and pair.before and pair.after]
+    sample = sorted(sample, key=lambda pair: pair.recorded_at, reverse=True)[:replays]
+    system = system_prompt(voice)
+    rule = tagged("rule", f"{preference.title}: {preference.rule}")
+    usage = Usage()
+    with_rule: list[int] = []
+    without: list[int] = []
+    try:
+        for pair in sample:
+            rewritten = model.complete(system=system, prompt=rewrite_prompt(pair.before))
+            usage += rewritten.usage
+            text = rewritten.text.strip()
+            kept = model.complete(
+                system=system, prompt=KEEP.format(rule=rule, text=tagged("text", text))
+            )
+            usage += kept.usage
+            with_rule.append(distance(kept.text.strip() or text, pair.after))
+            without.append(distance(text, pair.after))
+    except ModelError as error:
+        error.usage = usage + error.usage
+        raise
+    return _gated(with_rule, without, usage)
+
+
+def _gated(with_rule: list[int], without: list[int], usage: Usage) -> Gated:
+    """What the distances say: a veto when the rule takes the edits further from the person."""
+    if not with_rule:
         return Gated(vetoed=False, with_rule=0.0, without=0.0, edits=0, usage=usage)
     mean_with, mean_without = _mean(with_rule), _mean(without)
     vetoed = mean_with - mean_without > VETO_MARGIN
-    return Gated(vetoed, mean_with, mean_without, len(sample), usage)
+    return Gated(vetoed, mean_with, mean_without, len(with_rule), usage)
 
 
 def _fix(
@@ -259,9 +350,7 @@ def review(
     graduate still in the rules holds back a candidate for it, unless the candidate brings new
     alternatives to a rule.
     """
-    latest: dict[str, Graduation] = {}
-    for graduate in records:
-        latest[graduate.phrase] = graduate
+    latest = {graduate.phrase: graduate for graduate in records if not graduate.preference}
     removed: list[Graduation] = []
     for phrase, graduate in latest.items():
         if graduate.outcome is Outcome.GRADUATED and not _present(rules, graduate):
@@ -282,6 +371,46 @@ def review(
         )
     ]
     return eligible, removed
+
+
+def review_preferences(
+    preferences: Sequence[Preference],
+    records: Sequence[Graduation],
+    rules: Document[RuleData],
+    *,
+    threshold: int,
+    now: datetime,
+) -> tuple[list[Preference], list[Graduation]]:
+    """The preferences ready to graduate, and a record of each one's rule the person took out.
+
+    Ready is shown in `threshold` more learns than went against it, with no rule by its title. One
+    vetoed or taken out is held back until `threshold` more learns show it.
+    """
+    latest = {graduate.phrase.casefold(): graduate for graduate in records if graduate.preference}
+    shown = {preference.title.casefold(): preference.shown for preference in preferences}
+    removed: list[Graduation] = []
+    for name, graduate in latest.items():
+        if graduate.outcome is Outcome.GRADUATED and not _ruled(rules, graduate.phrase):
+            gone = replace(
+                graduate,
+                outcome=Outcome.REMOVED,
+                taken_out=shown.get(name, graduate.taken_out),
+                at=now,
+                distances=None,
+            )
+            removed.append(gone)
+            latest[name] = gone
+    ready = [
+        preference
+        for preference in preferences
+        if preference.net >= threshold
+        and not _ruled(rules, preference.title)
+        and (
+            (held := latest.get(preference.title.casefold())) is None
+            or preference.shown >= held.taken_out + threshold
+        )
+    ]
+    return ready, removed
 
 
 def graduation_to_line(graduate: Graduation) -> str:
@@ -343,6 +472,9 @@ def _graduation(record: dict[str, Any]) -> Graduation:
         or not all(isinstance(d, int | float) and not isinstance(d, bool) for d in distances)
     ):
         raise GraduationFormatError("distances must be two numbers: with the rule and without")
+    preference = record.get("preference", False)
+    if type(preference) is not bool:
+        raise GraduationFormatError("preference must be true or false")
     return Graduation(
         Outcome(outcome),
         phrase,
@@ -351,6 +483,7 @@ def _graduation(record: dict[str, Any]) -> Graduation:
         record.get("taken_out"),  # type: ignore[arg-type]
         when,
         (float(distances[0]), float(distances[1])) if distances is not None else None,
+        preference,
     )
 
 
@@ -365,7 +498,14 @@ def _content(graduate: Graduation) -> dict[str, Any]:
     }
     if graduate.distances is not None:
         content["distances"] = list(graduate.distances)
+    if graduate.preference:
+        content["preference"] = True
     return content
+
+
+def _ruled(rules: Document[RuleData], title: str) -> bool:
+    """Whether a rule has the title, in any case."""
+    return any(section.title.casefold() == title.casefold() for section in rules.sections)
 
 
 def _present(rules: Document[RuleData], graduate: Graduation) -> bool:
